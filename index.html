@@ -1558,7 +1558,7 @@ const SESS_SELECT_BASE='ID,Title,Numero_BL,Client,Type_Operation,Vendeur_Emetteu
 let _contactClientDispo=true;
 // Colonnes optionnelles de Sessions_Scan : si l'une n'existe pas encore dans
 // SharePoint, on la retire de la requête au lieu de faire échouer le chargement.
-const SESS_COLS_OPT={Contact_Client:true,Historique:true};
+const SESS_COLS_OPT={Contact_Client:true,Historique:true,Livraison_Site:true};
 let _historiqueDispo=true;
 // Les fiches « Réception conteneur » (contrôle magasin des arrivages, créées par le Portail Achats)
 // ne sont pas des BL vendeurs : on les écarte ici, une fois pour tout le Dashboard.
@@ -2839,7 +2839,9 @@ async function majBlocBLSigne(sessionId){
       box.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><span>⚠️ <strong>BL signé pas encore déposé.</strong> Photo ou scan du BL signé par le client : il sera repris automatiquement dans la demande BC.</span>${inp}</div>`;
     }else{
       box.style.cssText+=';background:#f8fafc;border-color:var(--border);color:var(--text-muted)';
-      box.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><span>✍️ BL signé : pas encore joint. Tu peux le déposer dès que le client a signé.</span>${inp}</div>`;
+      box.innerHTML=estSurSite(_sN)
+        ?`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><span>✍️ BL signé : il arrivera <strong>tout seul</strong>, signé par le client sur la tablette du magasinier à la livraison sur site.</span>${inp}</div>`
+        :`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><span>✍️ BL signé : pas encore joint. Tu peux le déposer dès que le client a signé.</span>${inp}</div>`;
     }
   }
 }
@@ -7840,7 +7842,7 @@ function renderPreparations(){
           const mag=f(s,'Magasinier')||'—';
           return`<div style="background:white;border:1px solid #bbf7d0;border-radius:8px;padding:10px 14px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:12px">
             <div style="min-width:0">
-              <div style="font-weight:700;font-size:13.5px">${iconBLFC(bl)} ${bl} <span style="font-weight:400;color:var(--text-muted);font-size:12px">· ${client}</span></div>
+              <div style="font-weight:700;font-size:13.5px">${iconBLFC(bl)} ${bl} <span style="font-weight:400;color:var(--text-muted);font-size:12px">· ${client}</span>${estSurSite(s)?' <span style="font-size:11px;font-weight:700;color:#1e3a8a;background:#dbeafe;border-radius:6px;padding:2px 7px">🚚 Sur site</span>':''}</div>
               <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px">Vendeur : <strong>${vendeur}</strong> · Préparé par : <strong>${mag}</strong></div>
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">
@@ -8575,7 +8577,15 @@ function openSessionPanel(id){
   const _avecBLS=_normTxt(f(s,'Type_Operation'))==='livraison client'&&_numS&&!estNumeroFC(_numS)&&!_numS.startsWith('PREP-');
   const _blocBLS=_avecBLS?`<div id="sp-blsigne-${id}" style="border:1px solid var(--border);border-radius:var(--radius-sm);padding:9px 12px;margin-bottom:12px;font-size:12.5px;color:var(--text-muted)">✍️ BL signé : vérification…</div>`:'';
   const _blocBons=_avecBLS?`<div id="sp-bons-${id}" style="display:none;border:1px solid var(--border);border-radius:var(--radius-sm);padding:9px 12px;margin-bottom:12px;font-size:12.5px"></div>`:'';
-  openPanel(iconBLFC(f(s,'Numero_BL'))+' '+(f(s,'Numero_BL')||'BL'),_bandeauInc+_blocBLS+_blocBons+_blocDBC+html);
+  // Livraison sur site : réglable tant que le magasin n'a pas terminé
+  const _livCli=_normTxt(f(s,'Type_Operation'))==='livraison client'&&_numS&&!_numS.startsWith('PREP-');
+  const _stS=_normTxt(f(s,'Statut')),_finS=_stS==='terminee'||_stS.includes('ecart')||_stS.includes('partiel');
+  const _site=estSurSite(s);
+  const _blocSite=!_livCli?'':(_finS?(_site?`<div style="border:1px solid #93c5fd;background:#eff6ff;border-radius:var(--radius-sm);padding:8px 12px;margin-bottom:12px;font-size:12.5px;color:#1e3a8a">🚚 <strong>Livré sur site</strong> — bon signé par le client sur la tablette du magasinier.</div>`:'')
+    :`<div style="border:1px solid ${_site?'#93c5fd':'var(--border)'};background:${_site?'#eff6ff':'#fff'};border-radius:var(--radius-sm);padding:8px 12px;margin-bottom:12px;font-size:12.5px;color:${_site?'#1e3a8a':'var(--text-muted)'};display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+      <span>🚚 Livraison sur site : <strong>${_site?'OUI — le client signera sur la tablette du magasinier':'non'}</strong></span>
+      <button class="btn" data-label="1" style="height:26px;font-size:11.5px${_site?'':';color:#1e3a8a;border-color:#93c5fd'}" onclick="this.disabled=true;basculerSurSite(${id})">${_site?'Retirer':'🚚 Marquer « sur site »'}</button></div>`);
+  openPanel(iconBLFC(f(s,'Numero_BL'))+' '+(f(s,'Numero_BL')||'BL'),_bandeauInc+_blocSite+_blocBLS+_blocBons+_blocDBC+html);
   if(_avecBLS){majBlocBLSigne(id);majBlocBons(id);}
 }
 
@@ -10387,8 +10397,39 @@ async function remettreAAffecter(sessionId){
   }catch(e){toast('🔴 '+e.message,'ko');}
 }
 
+// ── Livraison sur site : le client signe sur la tablette du magasinier (colonne Oui/Non Livraison_Site) ──
+const estSurSite=s=>{const v=s&&s.Livraison_Site;return v===true||v===1||v==='Yes'||v==='Oui'||v==='true';};
+async function basculerSurSite(sessionId){
+  if(!SESS_COLS_OPT.Livraison_Site){toast('🔴 Colonne « Livraison_Site » (Oui/Non) absente de Sessions_Scan — à créer dans SharePoint','ko');return;}
+  const s=(DATA.sessionsScan||[]).find(x=>x.ID===sessionId);if(!s)return;
+  const v=!estSurSite(s);
+  try{
+    await spPatch('sites/BondeCommande','Sessions_Scan',sessionId,{Livraison_Site:v});
+    s.Livraison_Site=v;
+    toast(v?'🚚 Livraison sur site : le client signera sur la tablette du magasinier':'Livraison sur site retirée');
+    openSessionPanel(sessionId);
+    if(typeof renderPreparations==='function')renderPreparations();
+  }catch(e){toast('🔴 '+e.message,'ko');}
+}
+// Après « Nouveau BL » : la session est créée par le flux (asynchrone) → on la marque dès qu'elle apparaît
+async function marquerSurSiteApresEmission(numero){
+  if(!SESS_COLS_OPT.Livraison_Site)return;
+  for(const w of[2000,3000,5000,8000,12000,20000]){
+    await new Promise(r=>setTimeout(r,w));
+    const sess=await refetchSessionByBL(numero);
+    if(sess){try{await spPatch('sites/BondeCommande','Sessions_Scan',sess.ID,{Livraison_Site:true});sess.Livraison_Site=true;}catch(e){toast('🔴 Livraison sur site non enregistrée : '+e.message,'ko');}return;}
+  }
+  toast(`⏳ ${numero} : livraison sur site non enregistrée (session pas encore créée) — coche-la dans le panneau du BL`,'ko');
+}
 // ── Valider livraison depuis le dashboard (statut "Prête à livrer" → "Terminée") ──
 async function validerLivraisonPrete(sessionId, numBL){
+  const _ss=(DATA.sessionsScan||[]).find(x=>x.ID===sessionId);
+  if(_ss&&estSurSite(_ss)){
+    const go=await showConfirm(`🚚 ${numBL} est une livraison SUR SITE`,
+      'Normalement c\'est le <strong>magasinier</strong> qui la termine sur la tablette (« ✍️ Livrer sur site »), avec la <strong>signature du client</strong>.<br><br>Si tu valides ici, il n\'y aura <strong>pas de bon signé</strong>.',
+      'Valider quand même','ok','Annuler');
+    if(!go)return;
+  }
   const ok=await showConfirm(
     `Valider la livraison du BL ${numBL} ?`,
     'Le client a bien récupéré sa commande. La session passera à "Terminée".',
@@ -14392,6 +14433,12 @@ function openEmissionBL(){
         </select>
       </div>
       <div id="em-field-bc" style="display:none"></div>
+      <div id="em-field-site">
+        <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;font-weight:700;color:#1e3a8a">
+          <input type="checkbox" id="em-site" style="width:16px;height:16px" onchange="if(this.checked){const c=document.getElementById('em-pdf-signe');if(c)c.checked=false;}">
+          🚚 Livraison sur site (le client signera sur la tablette du magasinier)
+        </label>
+      </div>
       <div id="em-field-prep">
         <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer">
           <input type="checkbox" id="em-prep" style="width:16px;height:16px">
@@ -14441,6 +14488,7 @@ function setEmissionType(type){
   const isInv=type==='Inventaire physique';
   document.getElementById('em-field-client').style.display=isInv?'none':'block';
   document.getElementById('em-field-prep').style.display=isInv?'none':'block';
+  {const _fs=document.getElementById('em-field-site');if(_fs)_fs.style.display=isInv?'none':'block';}
   const lg=document.getElementById('em-field-lignes');
   if(lg)lg.style.display=isInv?'none':'block';
   if(isInv){_emBC=null;const b=document.getElementById('em-field-bc');if(b){b.style.display='none';b.innerHTML='';}}else emAfficherBC();
@@ -14542,6 +14590,7 @@ async function emettreBL(){
   const client=isInv?'':document.getElementById('em-client-search').value.trim();
   const vendeur=document.getElementById('em-vendeur').value;
   const prep=isInv?false:document.getElementById('em-prep').checked;
+  const surSite=!isInv&&!!document.getElementById('em-site')?.checked;
   const dateLiv=(!isInv)?document.getElementById('em-date-livraison')?.value||'':'';
 
   // Validation
@@ -14610,6 +14659,7 @@ async function emettreBL(){
   const _prepE=_rootE?sessionPrepBC(_rootE):null;
   if(_prepE&&!isInv){
     const body={Numero_BL:numero,Title:`${numero} - ${client}`,Vendeur_Emetteur:vendeur};
+    if(surSite&&SESS_COLS_OPT.Livraison_Site)body.Livraison_Site=true;
     await spPatch('sites/BondeCommande','Sessions_Scan',_prepE.ID,body);
     Object.assign(_prepE,body);
     for(const l of lignes)await syncLigneToScan(_prepE,l.ref,l.design,l.qte,0);
@@ -14620,7 +14670,7 @@ async function emettreBL(){
         try{await spDelete('sites/BondeCommande','Lignes_Scan',ls.ID);DATA.lignesScan=DATA.lignesScan.filter(x=>x!==ls);}catch(e){console.warn('[prep→BL]',e.message);}
       }
     }
-    const _bls=(_emPdf&&_emPdf.fichier&&document.getElementById('em-pdf-signe')?.checked)?_emPdf.fichier:null;
+    const _bls=(!surSite&&_emPdf&&_emPdf.fichier&&document.getElementById('em-pdf-signe')?.checked)?_emPdf.fichier:null;
     if(_bls)joindreBLSigneSession(numero,_bls,_prepE);
     let _sp='';
     try{_sp=await emLancerSplit(selBC,numero);}catch(e){toast('🔴 BC suffixé non créé : '+e.message,'ko');}
@@ -14654,7 +14704,8 @@ async function emettreBL(){
   // Le flow Scan_EmissionBL crée la session de façon fiable (confirmé le 31/08/2026)
   // mais de façon asynchrone — on attend qu'elle apparaisse pour y accrocher les articles.
   if(lignes.length)syncLignesApresEmission(numero,lignes);
-  const _blsFichier=(!isInv&&_emPdf&&_emPdf.fichier&&document.getElementById('em-pdf-signe')?.checked)?_emPdf.fichier:null;
+  if(surSite)marquerSurSiteApresEmission(numero);
+  const _blsFichier=(!isInv&&!surSite&&_emPdf&&_emPdf.fichier&&document.getElementById('em-pdf-signe')?.checked)?_emPdf.fichier:null;
   if(_blsFichier)joindreBLSigneSession(numero,_blsFichier);
   let _split='';
   if(selBC){
