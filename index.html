@@ -7314,14 +7314,15 @@ function openDossierBC(racine,silencieux){
     const qc=num(l,'Quantit_x00e9_command_x00e9_e'),ql=num(l,'Quantit_x00e9_livr_x00e9_e'),r=qc-ql;
     const hist=parseBLHistorique(f(l,'BLSign_x00e9_')||'');
     const bcId=l.BCId??(l.BC&&l.BC.Id);
-    return`<tr style="${r>0?(ql>0?'background:#fffbeb':'background:#fef2f2'):''}">
+    const cat=(qc===0&&ql===0)?'annule':r<=0?'solde':ql>0?'reste':'rien';
+    return`<tr data-cat="${cat}" style="${r>0?(ql>0?'background:#fffbeb':'background:#fef2f2'):''}">
       <td class="mono" style="text-align:center">${_escD(f(l,'Title')||'—')}</td>
       <td class="mono">${_escD(f(l,'R_x00e9_f_x00e9_rence')||'—')}</td>
       <td style="font-size:12px">${_escD(f(l,'Produit_x002f_D_x00e9_signation')||'—')}</td>
       <td style="text-align:right;font-weight:600">${qc}</td>
       <td style="text-align:right;color:var(--green);font-weight:600">${ql}</td>
       <td style="text-align:right;font-weight:700;color:${r>0?'var(--red)':'var(--green)'}">${r}</td>
-      <td>${etatLigne(qc,ql)}</td>
+      <td><span style="cursor:pointer" title="Afficher seulement ces lignes" onclick="filtrerDossierBC('${cat}')">${etatLigne(qc,ql)}</span></td>
       <td style="font-size:12px;font-family:var(--font-mono);line-height:1.5">${hist.length?hist.map(e=>`${blLien(e.bl)}${e.qte!=null?` <span style="color:var(--text-muted)">(${e.qte})</span>`:''}`).join('<br>'):'—'}</td>
       <td style="white-space:nowrap">${r>0?`<button class="btn orange" style="height:24px;font-size:11px;padding:0 7px" onclick="openReceptionnerLigne(${l.ID},${bcId})">🔄 Mettre à jour</button> `:''}<button class="btn" style="height:24px;font-size:11px;padding:0 7px" title="Corriger" onclick="openCorrigerLigneBC(${l.ID},${bcId})">✏️</button></td>
     </tr>`;}).join('');
@@ -7350,7 +7351,7 @@ function openDossierBC(racine,silencieux){
     </tr>`;}).join('');
 
   const pct=d.cmd>0?Math.round(d.liv/d.cmd*100):0;
-  const kpi=(l,v,c)=>`<div style="flex:1;min-width:110px;background:#fff;border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px 12px"><div style="font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.03em">${l}</div><div style="font-size:20px;font-weight:800;color:${c||'var(--navy)'}">${v}</div></div>`;
+  const kpi=(l,v,c,filtre)=>`<div ${filtre?`onclick="filtrerDossierBC('${filtre}')" title="Afficher ces lignes" class="dos-kpi" data-f="${filtre}"`:''} style="flex:1;min-width:110px;background:#fff;border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px 12px${filtre?';cursor:pointer':''}"><div style="font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.03em">${l}</div><div style="font-size:20px;font-weight:800;color:${c||'var(--navy)'}">${v}</div></div>`;
   const th=t=>`<th>${t}</th>`;
   host.dataset.racine=titreRoot;
   host.innerHTML=`<div style="background:var(--grey-xlight,#f8fafc);border:1px solid var(--border);border-top:4px solid ${d.coul};border-radius:var(--radius);padding:14px 16px">
@@ -7370,10 +7371,17 @@ function openDossierBC(racine,silencieux){
       </div>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
-      ${kpi('Avancement',pct+' %',d.coul)}${kpi('Commandé',d.cmd)}${kpi('Livré',d.liv,'var(--green)')}${kpi('Reste à livrer',Math.max(d.cmd-d.liv,0),d.cmd-d.liv>0?'var(--red)':'var(--green)')}${kpi('Lignes soldées',d.soldees+' / '+d.lignes.length)}${kpi('Livraisons (BL)',livList.length)}
+      ${kpi('Avancement',pct+' %',d.coul)}${kpi('Commandé',d.cmd)}${kpi('Livré',d.liv,'var(--green)','livre')}${kpi('Reste à livrer',Math.max(d.cmd-d.liv,0),d.cmd-d.liv>0?'var(--red)':'var(--green)','ral')}${kpi('Lignes soldées',d.soldees+' / '+d.lignes.length,null,'solde')}${kpi('Livraisons (BL)',livList.length)}
     </div>
     <div style="height:8px;background:#e2e8f0;border-radius:4px;overflow:hidden;margin-bottom:14px"><div style="height:100%;width:${Math.min(pct,100)}%;background:${d.coul}"></div></div>
-    <h3 style="font-size:13px;margin:0 0 6px">📋 Articles du BC${d.root?'':' (BC d’origine introuvable — lignes des BC partiels)'}</h3>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 6px">
+      <h3 style="font-size:13px;margin:0">📋 Articles du BC${d.root?'':' (BC d’origine introuvable — lignes des BC partiels)'}</h3>
+      <div id="dos-filtres" style="display:flex;gap:5px;flex-wrap:wrap">${(()=>{
+        const n={solde:0,reste:0,rien:0,annule:0};lignesTri.forEach(l=>{const qc=num(l,'Quantit_x00e9_command_x00e9_e'),ql=num(l,'Quantit_x00e9_livr_x00e9_e');n[(qc===0&&ql===0)?'annule':qc-ql<=0?'solde':ql>0?'reste':'rien']++;});
+        const b=(k,lib,nb,coul)=>`<button class="btn dos-f" data-f="${k}" onclick="filtrerDossierBC('${k}')" style="height:26px;font-size:11.5px;padding:0 9px;--fc:${coul}">${lib} <strong>${nb}</strong></button>`;
+        return b('tous','Tous',lignesTri.length,'var(--navy)')+b('livre','🚚 Livraisons effectuées',n.solde+n.reste,'#15803d')+b('solde','✅ Soldées',n.solde,'#15803d')+b('reste','◐ Reste',n.reste,'#d97706')+b('rien','⭕ Rien livré',n.rien,'#b91c1c')+(n.annule?b('annule','❌ Annulées',n.annule,'#991b1b'):'');
+      })()}</div>
+    </div>
     <div class="tc" style="margin-bottom:14px"><table style="min-width:0">
       <thead><tr>${['Ligne','Référence','Désignation','Cmd','Livré','RAL','État','Livré par BL',''].map(th).join('')}</tr></thead>
       <tbody>${rowsArt||'<tr class="empty-row"><td colspan="9">Aucune ligne article</td></tr>'}</tbody>
@@ -7390,8 +7398,25 @@ function openDossierBC(racine,silencieux){
     </table></div>`:''}
   </div>`;
   host.style.display='block';
+  if(_dosFiltre.racine!==titreRoot)_dosFiltre={racine:titreRoot,f:'tous'};
+  filtrerDossierBC(_dosFiltre.f,true);
   const box=document.getElementById('ral-bc-suggest');if(box){box.style.display='none';}
   if(!silencieux)host.scrollIntoView({behavior:'smooth',block:'start'});
+}
+// Filtre des articles du dossier BC (Livraisons partielles) : boutons, tuiles et badges d'état
+var _dosFiltre={racine:'',f:'tous'};
+const _DOS_GROUPES={tous:null,livre:['solde','reste'],ral:['reste','rien'],solde:['solde'],reste:['reste'],rien:['rien'],annule:['annule']};
+function filtrerDossierBC(f,silencieux){
+  const host=document.getElementById('ral-dossier');if(!host)return;
+  if(!silencieux&&_dosFiltre.f===f&&f!=='tous')f='tous'; // 2e clic sur le même filtre = tout réafficher
+  _dosFiltre.f=f;
+  const g=_DOS_GROUPES[f]||null;
+  let vis=0,tot=0;
+  host.querySelectorAll('tr[data-cat]').forEach(tr=>{tot++;const ok=!g||g.includes(tr.dataset.cat);tr.style.display=ok?'':'none';if(ok)vis++;});
+  host.querySelectorAll('.dos-f').forEach(b=>{const on=b.dataset.f===f;b.style.background=on?'var(--fc)':'';b.style.color=on?'#fff':'';b.style.borderColor=on?'var(--fc)':'';});
+  host.querySelectorAll('.dos-kpi').forEach(k=>{k.style.boxShadow=k.dataset.f===f?'0 0 0 2px var(--blue) inset':'';});
+  const tb=host.querySelector('tr[data-cat]')?.parentElement;
+  if(tb){let vide=tb.querySelector('.dos-vide');if(!vis&&tot){if(!vide){tb.insertAdjacentHTML('beforeend','<tr class="empty-row dos-vide"><td colspan="9">Aucune ligne dans ce filtre</td></tr>');}}else if(vide)vide.remove();}
 }
 
 let _ralLivrables=false;
