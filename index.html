@@ -2743,8 +2743,32 @@ function openRegulHorsProc(sessionId){
     <div style="font-weight:800;font-size:13px;color:var(--navy);margin-bottom:4px">2️⃣ Pas de BC → créer la Demande BC</div>
     <div style="font-size:11.5px;color:var(--text-muted);margin-bottom:6px">Le client sera relancé pour envoyer son BC. Le formulaire est pré-rempli avec ce BL.</div>
     <button class="btn" data-label="1" style="height:30px;background:var(--green);color:#fff;border-color:var(--green)" onclick="regulHPCreerDBC(${sessionId})">🆕 Créer la Demande BC pour ${num}</button>
+    <div style="font-weight:800;font-size:13px;color:var(--navy);margin:18px 0 4px">3️⃣ Client sans BC → régulariser directement</div>
+    <div style="font-size:11.5px;color:var(--text-muted);margin-bottom:6px">Le client ne fournit pas de BC (paiement comptant, client divers…). La livraison sort du bloc, le motif est gardé dans la chaîne de modifications.</div>
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+      <input id="hp-motif" placeholder="Motif (obligatoire) : ex. client comptant, pas de BC" style="flex:1;min-width:220px;padding:7px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);font-size:12.5px">
+      <button class="btn" data-label="1" style="height:30px;background:var(--navy);color:#fff;border-color:var(--navy);white-space:nowrap" onclick="regulHPSansBC(${sessionId},this)">✔ Régulariser sans BC</button>
+    </div>
   `,null);
   const sub=document.getElementById('modal-submit');if(sub)sub.style.display='none';
+}
+async function regulHPSansBC(sessionId,btn){
+  const s=(DATA.sessionsScan||[]).find(x=>x.ID===sessionId);
+  if(!s)return;
+  const inp=document.getElementById('hp-motif');
+  const motif=String(inp?.value||'').trim();
+  if(motif.length<4){if(inp){inp.style.border='2px solid var(--red)';inp.focus();}toast('Indique le motif (ex. client comptant, pas de BC)','ko');return;}
+  const num=f(s,'Numero_BL')||'';
+  if(btn)btn.disabled=true;
+  try{
+    const body={Origine:'Régularisée',...histoCorps(s,[histoEntree(s,'regularisation','Régularisée sans BC — '+motif)])};
+    await spPatch('sites/BondeCommande','Sessions_Scan',sessionId,body);
+    Object.assign(s,body);
+    closeModal();
+    toast(`✅ ${num} régularisé sans BC`);
+    renderBandeauPriorite();
+    if(document.getElementById('livres-details')?.open)renderLivres();
+  }catch(e){if(btn)btn.disabled=false;toast('🔴 '+e.message,'ko');}
 }
 function regulHPChercherBC(sessionId){
   const q=_normTxt(document.getElementById('hp-bc-search')?.value);
@@ -7381,7 +7405,7 @@ function openDossierBC(racine,silencieux){
       <div id="dos-filtres" style="display:flex;gap:5px;flex-wrap:wrap">${(()=>{
         const n={solde:0,reste:0,rien:0,annule:0};lignesTri.forEach(l=>{const qc=num(l,'Quantit_x00e9_command_x00e9_e'),ql=num(l,'Quantit_x00e9_livr_x00e9_e');n[(qc===0&&ql===0)?'annule':qc-ql<=0?'solde':ql>0?'reste':'rien']++;});
         const b=(k,lib,nb,coul)=>`<button class="btn dos-f" data-f="${k}" onclick="filtrerDossierBC('${k}')" style="height:26px;font-size:11.5px;padding:0 9px;--fc:${coul}">${lib} <strong>${nb}</strong></button>`;
-        return b('tous','Tous',lignesTri.length,'var(--navy)')+b('livre','🚚 Livraisons effectuées',n.solde+n.reste,'#15803d')+b('solde','✅ Soldées',n.solde,'#15803d')+b('reste','◐ Reste',n.reste,'#d97706')+b('rien','⭕ Rien livré',n.rien,'#b91c1c')+(n.annule?b('annule','❌ Annulées',n.annule,'#991b1b'):'');
+        return b('tous','Tous',lignesTri.length,'var(--navy)')+b('livre','🚚 Livraisons effectuées',n.solde+n.reste,'#15803d')+b('solde','✅ Soldées',n.solde,'#15803d')+b('ral','📦 Reste à livrer',n.reste+n.rien,'#c2410c')+b('reste','◐ Reste',n.reste,'#d97706')+b('rien','⭕ Rien livré',n.rien,'#b91c1c')+(n.annule?b('annule','❌ Annulées',n.annule,'#991b1b'):'');
       })()}</div>
     </div>
     <div class="tc" style="margin-bottom:14px"><table style="min-width:0">
@@ -8940,7 +8964,7 @@ function histoBlocHTML(s){
   const h=histoLire(s);
   const esc=v=>String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;');
   const dh=iso=>{try{return dateHeureGP(iso);}catch(e){return fmtDate(iso);}};
-  const ico={reouverture:'🔓',ajout:'➕',fusion:'➕',modif:'✏️',suppr:'🗑️',prep:'📦',verrou:'🔒',ecart_traite:'🟠',affectation:'🏷️',correction:'✏️',desaffectation:'↩️'};
+  const ico={reouverture:'🔓',ajout:'➕',fusion:'➕',modif:'✏️',suppr:'🗑️',prep:'📦',verrou:'🔒',ecart_traite:'🟠',affectation:'🏷️',correction:'✏️',desaffectation:'↩️',regularisation:'✔️'};
   const items=[];
   items.push(`<li><span class="hc-ic">📄</span><div><strong>BL émis</strong>${f(s,'Vendeur_Emetteur')?' par '+esc(f(s,'Vendeur_Emetteur')):''}<div class="hc-d">${fmtDate(f(s,'Date_Emission')||f(s,'Created'))}</div></div></li>`);
   h.forEach(e=>{
