@@ -4834,6 +4834,8 @@ function cmdAnalyse(pages){
       }
     }
   }
+  // Sans réf. fournisseur, Image imprime la réf. Réseaux Plus sur la 1re ligne et « . » sur la 2e : c'est la réf. Réseaux Plus
+  r.lignes.forEach(l=>{if(!l.ref2&&l.ref&&/^\d{3}[0-9A-Z]{3,4}$/i.test(l.ref.trim()))l.ref2=l.ref.trim();});
   r.lignes.forEach(l=>{
     // garde-fou : si quantité × prix ≠ montant mais colis × prix = montant, la quantité et le colis ont été inversés
     const ok=q=>l.mtt!=null&&l.prix!=null&&Math.abs(q*l.prix*(1-(l.rem||0)/100)-l.mtt)<=0.05;
@@ -5099,6 +5101,7 @@ async function cmdEnregistrer(r,path,existante,opt){
     k++;const o=trouver(l);
     if(o){prises.add(o.ID);
       const b={Designation:_trunc(l.des||o.Designation||''),Unite:l.uni||o.Unite||null,Colis:l.colis??o.Colis??null,Ordre:k};
+      if(l.ref2&&!o.Ref_2)b.Ref_2=_trunc(l.ref2);
       if(l.prix!=null){b.Prix_Unitaire=l.prix;b.Remise=l.rem??null;}
       if(reliq){   // quantité imprimée = reste : on garde la quantité d'origine et on déduit le déjà livré
         const q=Math.max(n0(o.Quantite),n0(l.qte));const su=artSuivi(o);
@@ -5434,7 +5437,7 @@ function cmdDetailHtml(c,e){
       if(SV.nReste>0)return `<div class="rx-ban warn" style="margin-top:8px">📦 <b>Reliquat : ${SV.nReste} article${SV.nReste>1?'s':''} à recevoir</b> · ${fmtEur(SV.montantReste)}${SV.route?` · ${fmtQ(SV.route)} unité(s) en route`:''} <span class="rx-act">${bt}</span></div>`;
       return so?`<div class="rx-ban ok" style="margin-top:8px">✓ Commande soldée.</div>`:`<div class="rx-ban ok" style="margin-top:8px">✓ <b>Tout est livré</b> : plus rien à recevoir sur cette commande. <span class="rx-act">${ed?'<button class="btn sm green" data-cmdq="solde">✔ Solder la commande</button>':''}${bt}</span></div>`;})()}
     <div class="tblwrap" style="max-height:340px;margin-top:8px"><table class="ltable"><thead><tr><th>Réf. fournisseur</th><th>Réf. Réseaux Plus</th><th>Désignation</th><th class="r">Qté BC</th><th class="r" title="Déjà livré : reprise avant le portail + reçu bon aux contrôles magasin">Livré</th><th class="r" title="Attendu dans un conteneur pas encore contrôlé">En route</th><th class="r">${CMDV.reprise&&CMDV.reprise[c.ID]?'Reste (Image « Qte cde »)':'Reste'}</th><th>Unité</th><th class="r">Prix</th><th class="r">Rem.</th><th class="r">Montant HT</th><th>ARC</th></tr></thead><tbody>
-      ${L.length?L.map(l=>{const ar=arcLigne(l,c);return `<tr${ar&&ar.etat!=='ok'?' data-arc="ko"':''}><td class="mono muted">${esc(l.Title)}</td><td class="mono"><b>${esc(l.Ref_2||'')}</b></td><td>${esc(l.Designation||'')}</td><td class="r">${fmtN(l.Quantite,2)}</td>${(()=>{const su=artSuivi(l);const rep=CMDV.reprise&&CMDV.reprise[c.ID];
+      ${L.length?L.map(l=>{const ar=arcLigne(l,c);return `<tr${ar&&ar.etat!=='ok'?' data-arc="ko"':''}><td class="mono muted"${l.Ref_2&&l.Title===l.Ref_2?' title="Pas de réf. fournisseur sur le BC : Image y imprime la réf. Réseaux Plus"':''}>${l.Ref_2&&l.Title===l.Ref_2?'—':esc(l.Title)}</td><td class="mono"><b>${esc(l.Ref_2||'')}</b></td><td>${esc(l.Designation||'')}</td><td class="r">${fmtN(l.Quantite,2)}</td>${(()=>{const su=artSuivi(l);const rep=CMDV.reprise&&CMDV.reprise[c.ID];
         const pc=!su.route?artLigneCont(l,c):null;
         const rt=su.route?fmtQ(su.route):pc&&pc.q!=null?(pc.q>0?`<span title="Prévu dans ${esc(pc.a.Conteneur||pc.a.Title)} (saisi dans le dossier)">${fmtQ(pc.q)}</span>`:`<span class="st st-prep" style="font-size:10.5px" title="Mis à 0 dans « Attendu dans ce conteneur » du dossier ${esc(pc.a.Title)}">pas dans ${esc(pc.a.Conteneur||pc.a.Title)}</span>`):'';
         return `<td class="r ${su.livre?'':'muted'}" title="${esc(artLivreTip(l))}">${su.actif?fmtQ(su.livre):'—'}</td><td class="r ${su.route||pc?'':'muted'}">${rt}</td>`+(rep?`<td class="r"><input class="sv-in" data-cmdreste="${l.ID}" inputmode="decimal" value="${fmtQ(su.actif?su.reste:n0(l.Quantite))}" title="Recopie la colonne « Qte cde » d’Image (reste à livrer)"></td>`:`<td class="r"><b class="${su.actif?(su.reste>0?'sv-r':'sv-0'):''}">${su.actif?fmtQ(su.reste):'—'}</b></td>`);})()}<td>${esc(l.Unite||'')}</td><td class="r">${l.Prix_Unitaire!=null?fmtN(l.Prix_Unitaire,2):'—'}</td><td class="r">${l.Remise?fmtN(l.Remise,1)+' %':''}</td><td class="r">${l.Montant_HT!=null?fmtEur(l.Montant_HT):'—'}</td>${arcCellHtml(ar)}</tr>`;}).join(''):'<tr><td colspan="12" class="muted">Aucun article enregistré.</td></tr>'}
@@ -8078,22 +8081,27 @@ function raBcLivres(code){
   if(!RA_LIV||RA_LIV.ck!==ck){const m=new Map(),nk=v=>String(v||'').trim().toUpperCase();
     for(const c of DATA.cmd||[]){let e;try{e=cmdEtat(c);}catch(x){continue;}if(!e||e.k==='annulee')continue;
       for(const l of cmdLignes(c.ID)){if(estGratuit(l))continue;let s0;try{s0=artSuivi(l);}catch(x){s0={actif:false};}
-        if(!(s0.actif&&n0(l.Quantite)-s0.livre<=1e-6))continue;const x={c,e,q:n0(l.Quantite),d:dk(c,'Date_Commande')||''};
+        const livre=s0.actif&&n0(l.Quantite)-s0.livre<=1e-6,solde=!livre&&!s0.actif&&/^Sold/i.test(c.Statut||'')&&!e.a&&!dk(c,'Date_Reception');
+        if(!livre&&!solde)continue;const kind=livre?'livre':'solde';
+        const x={c,e,q:n0(l.Quantite),d:dk(c,'Date_Commande')||'',kind};
         const vus=new Set();for(const r of [nk(l.Ref_2),nk(l.Title)])if(r&&!vus.has(r)){vus.add(r);(m.get(r)||m.set(r,[]).get(r)).push(x);}}}
     for(const L of m.values())L.sort((x,y)=>y.d.localeCompare(x.d));RA_LIV={ck,m};}
   return RA_LIV.m.get(k)||[];
 }
+// BC fermés qui expliquent la commande d'Image : livrés dans le portail, ou soldés à la main (récents, et d'une quantité au moins égale)
+const raBcLivresPour=a=>raBcLivres(a.code).filter(x=>x.kind==='livre'||(x.q>=(+a.cde||0)-1e-6&&x.d&&daysBetween(x.d,todayKey())<=180));
 // Articles d'un fournisseur dont les commandes Image et portail ne concordent pas (articles suivis ou à commander)
 function raAnoFrs(g){if(!g._ano)g._ano=g.R.filter(r=>r.suivi||raQte(r)>0).map(raAnomalieCde).filter(Boolean);return g._ano;}
-const RA_ANO_T={absent:['❓','BC manquant','BC manquants','#b91c1c','#fef2f2'],livre:['📦','à réceptionner dans Image','à réceptionner dans Image','#9a3412','#fff7ed'],ecart:['⚠','écart de quantité','écarts de quantité','#92400e','#fffbeb']};
+const RA_ANO_T={solde:['↺','BC soldé à remettre en suivi','BC soldés à remettre en suivi','#6d28d9','#f5f3ff'],absent:['❓','BC manquant','BC manquants','#b91c1c','#fef2f2'],livre:['📦','à réceptionner dans Image','à réceptionner dans Image','#9a3412','#fff7ed'],ecart:['⚠','écart de quantité','écarts de quantité','#92400e','#fffbeb']};
 function raAnoBadges(A){
-  return ['absent','livre','ecart'].map(k=>{const X=A.filter(x=>x.k===k);if(!X.length)return '';const t=RA_ANO_T[k];
+  return ['absent','solde','livre','ecart'].map(k=>{const X=A.filter(x=>x.k===k);if(!X.length)return '';const t=RA_ANO_T[k];
     return ` <span class="ra-e" style="color:${t[3]};background:${t[4]};border:1px solid ${t[3]}33" data-tip="${esc(X.map(x=>`${x.r.a.code} : ${x.txt}`).join('\n')+'\n→ '+X[0].act)}">${t[0]} ${X.length} ${X.length>1?t[2]:t[1]}</span>`;}).join('');
 }
 // Écart entre les commandes d'Image et les BC du portail, pour un article : null si tout concorde
 function raAnomalieCde(r){
   const a=r.a,B=raBcDe(a);
-  if(!B.length){if(!(a.cde>0)||!(DATA.cmd||[]).length)return null;const LV=raBcLivres(a.code);
+  if(!B.length){if(!(a.cde>0)||!(DATA.cmd||[]).length)return null;const LV=raBcLivresPour(a);
+    if(LV.length&&LV[0].kind==='solde'){const n=cmdNum(LV[0].c.Title)||LV[0].c.Title;return {k:'solde',r,bc:n,txt:`Image : ${raN0(a.cde)} en commande · le BC ${n} est soldé dans le portail, sans livraison enregistrée`,act:`Ouvrir le BC ${n} (onglet Commandes) et cliquer « ↺ Remettre en suivi », ou le solder dans Image s’il est vraiment terminé`};}
     if(LV.length){const n=cmdNum(LV[0].c.Title)||LV[0].c.Title;return {k:'livre',r,bc:n,txt:`Image : ${raN0(a.cde)} en commande · le portail a tout reçu sur le BC ${n}${a.stock<0?` · stock Image ${raN0(a.stock)}`:''}`,act:`Réceptionner ou solder le BC ${n} dans Image`};}
     return {k:'absent',r,txt:`Image : ${raN0(a.cde)} en commande · aucun BC du portail ne contient l’article`,act:'Importer le BC dans le portail (onglet Commandes), ou solder l’ancien BC dans Image'};}
   const qP=Math.round(B.reduce((s,x)=>s+x.reste,0)*1000)/1000;if(Math.abs(qP-(+a.cde||0))<=1e-6)return null;
@@ -8102,7 +8110,7 @@ function raAnomalieCde(r){
 }
 function raAnomaliesHtml(AN){
   if(!AN.length)return '';
-  const T=[['absent','❓ BC absent du portail'],['livre','📦 Livré dans le portail, pas réceptionné dans Image'],['ecart','⚠ Quantité différente entre Image et le BC du portail']];
+  const T=[['absent','❓ BC absent du portail'],['solde','↺ BC soldé dans le portail, mais Image l’attend encore'],['livre','📦 Livré dans le portail, pas réceptionné dans Image'],['ecart','⚠ Quantité différente entre Image et le BC du portail']];
   const lig=x=>`<tr><td style="padding:3px 8px 3px 0;white-space:nowrap"><b class="mono">${esc(x.r.a.code)}</b> <span class="muted">${esc(nomCourtTxt(raFrsNom(x.r.f,x.r.frsCode)))}</span></td><td style="padding:3px 8px">${esc(x.txt)}<div class="muted" style="font-size:11.5px">→ ${esc(x.act)}</div></td></tr>`;
   return `<div class="warn-ribbon" style="border-radius:8px;margin-bottom:10px"><b>⚠ ${AN.length} article${AN.length>1?'s ont':' a'} des commandes à mettre à jour</b> : Image et le portail ne disent pas la même chose, la quantité proposée peut être fausse.<br>
     <b>Tu peux arrêter l’envoi</b> pour les régulariser (puis redéposer une Query 19), <b>ou envoyer quand même</b> : Fabrice verra les mêmes alertes sur son écran.</div>
@@ -8114,7 +8122,9 @@ function raCdeCellule(r){
   const a=r.a,B=raBcDe(a),qP=Math.round(B.reduce((s,x)=>s+x.reste,0)*1000)/1000;
   if(!B.length){
     if(!(a.cde>0)||!(DATA.cmd||[]).length)return `<td class="r">${raN0(a.cde)}</td>`;
-    const LV=raBcLivres(a.code);
+    const LV=raBcLivresPour(a);
+    if(LV.length&&LV[0].kind==='solde'){const x=LV[0],n=cmdNum(x.c.Title)||x.c.Title;
+      return `<td class="r ra-cde">${raN0(a.cde)}<a href="#" class="ra-bc al" data-gotab="cmd:${x.c.ID}" title="${esc(`Image compte ${raN0(a.cde)} en commande, mais le BC ${n} est soldé dans le portail sans livraison enregistrée.\nÀ faire : ouvrir le BC et cliquer « ↺ Remettre en suivi » (ou le solder dans Image s’il est terminé).\nClic : ouvrir le BC dans l’onglet Commandes`)}">${esc(n)} · soldé, à remettre en suivi ⚠</a></td>`;}
     if(LV.length){const x=LV[0],n=cmdNum(x.c.Title)||x.c.Title;
       const tip=`Image compte ${raN0(a.cde)} en commande, mais le portail a déjà tout reçu sur le BC ${n} (${raN0(x.q)} commandé${x.q>1?'s':''}, ${x.e.lbl}).\nLa réception de ce BC n’est sans doute pas faite dans Image${a.stock<0?' (le stock Image est d’ailleurs négatif : '+raN0(a.stock)+')':''}.\nÀ faire : réceptionner ou solder le BC ${n} dans Image.\nClic : ouvrir le BC dans l’onglet Commandes`;
       return `<td class="r ra-cde">${raN0(a.cde)}<a href="#" class="ra-bc al" data-gotab="cmd:${x.c.ID}" title="${esc(tip)}">${esc(n)} · livré, à réceptionner dans Image ⚠</a></td>`;}
