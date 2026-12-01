@@ -634,6 +634,8 @@ input.sv-in.mod{border-color:#16a34a;background:#f0fdf4}
 .ra-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:#f8fafc;border:1px solid var(--border-light);border-radius:8px;padding:8px 12px;margin-bottom:12px;font-size:13px}
 .ra-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
 .ra-scroll{overflow-x:auto}
+.ra-grp .ra-t th,.ra-grp .ra-t td{padding-left:5px;padding-right:5px}.ra-grp .ra-in.frs{width:112px}.ra-grp .ra-in{width:60px}.ra-grp .ra-in.sm{width:52px}.ra-grp .ra-t td:nth-child(2){min-width:150px}
+#raCom{flex:1 1 220px;width:auto;min-width:0}
 .ra-t{width:100%;border-collapse:collapse;font-size:12.5px;background:#fff}
 .ra-t th{background:#f1f5f9;color:#334155;font-size:10.5px;text-transform:uppercase;letter-spacing:.03em;font-weight:700;text-align:left;padding:6px 7px;border-bottom:1px solid #e2e8f0;white-space:nowrap}
 .ra-t td{padding:5px 7px;border-bottom:1px solid #eef2f7;vertical-align:middle}
@@ -7238,6 +7240,7 @@ function renderReappro(){
   else if(RAV.vue==='articles')h+=raBarreExport()+(RAV.exp?raVueArticles():'');
   else h+=raBarreExport()+(RAV.exp?raVuePreparer():'');
   box.innerHTML=h;
+  if(RAV.vue==='valider'&&RAV.qr)raFiltrerRevue();
 }
 function raBarreExport(){
   const ex=RAV.exp,F=RAV.fic||[];
@@ -7382,7 +7385,7 @@ function raSelection(){
 function raPiedPreparer(){
   const L=raSelection(),v=L.reduce((s,x)=>s+x.q*x.r.a.pu,0);
   return `<div class="ra-pied"><div><b>${RAV.sel.size}</b> fournisseur${RAV.sel.size>1?'s':''} coché${RAV.sel.size>1?'s':''} · <b>${L.length}</b> ligne${L.length>1?'s':''} · <b>${raEur(v)}</b></div>
-    <input id="raCom" value="${esc(RAV.com)}" placeholder="Commentaire pour Fabrice (facultatif)" style="flex:1;min-width:220px">
+    <input id="raCom" value="${esc(RAV.com)}" placeholder="Commentaire pour Fabrice (facultatif)">
     ${peutImporter()?`<label class="muted" style="font-size:12px" title="Crée la revue sans écrire Notif : aucun mail (ni à Fabrice, ni à Patricia), même à la validation. Supprimable ensuite."><input type="checkbox" id="raTest" ${RAV.test?'checked':''}> envoi test (sans mail)</label>`:''}
     <button class="btn primary" id="raEnvoyer" ${L.length?'':'disabled'}>📨 ${RAV.test?'Envoyer le test':'Envoyer à Fabrice'}</button></div>`;
 }
@@ -7438,6 +7441,16 @@ async function raEnvoyer(){
 }
 
 // ── Vue À valider (Fabrice) / Renvoyées (Patricia) ──
+// Filtre de la revue : masque les lignes sans les redessiner (les quantités saisies restent)
+function raFiltrerRevue(){
+  const q=nCore(RAV.qr||'');let n=0,t=0;
+  document.querySelectorAll('#raBox .ra-grp').forEach(gr=>{const frsOk=!!q&&gr.dataset.ranom.includes(q);let vis=0;
+    gr.querySelectorAll('tbody tr[data-ragrp]').forEach(tr=>{if(tr.classList.contains('ra-part'))return;t++;
+      const ok=!q||frsOk||nCore(tr.textContent+' '+[...tr.querySelectorAll('input')].map(i=>i.value).join(' ')).includes(q);
+      document.querySelectorAll(`#raBox tr[data-ragrp="${CSS.escape(tr.dataset.ragrp)}"]`).forEach(x=>x.style.display=ok?'':'none');if(ok){vis++;n++;}});
+    gr.style.display=vis?'':'none';});
+  const c=$('raQRn');if(c)c.textContent=q?`${n} article${n>1?'s':''} sur ${t}${n?'':' — rien ne correspond'}`:'';
+}
 function raVueValider(aval,renv){
   const D=[...aval,...renv];
   if(!D.length)return `<div class="card"><div class="card-b muted">Aucune commande de réapprovisionnement en attente de décision.</div></div>`;
@@ -7464,9 +7477,10 @@ function raVueRevue(d){
       ${path?` · export ${RAV.expP===path?'<i>en lecture…</i>':RAV.exp&&RAV.exp.path===path?'du '+fmtD(RAV.exp.date):`<span style="color:#c62828">illisible${RAV.expErr?' ('+esc(RAV.expErr.slice(0,80))+')':''}</span>`}`:' · <span style="color:#c62828">sans export</span>'}</div>
       ${d.Commentaire&&d.Statut!=='Refusée'?`<div class="pay-com">💬 ${esc(String(d.Commentaire).replace(/^\[Réappro\]\s*/,''))}</div>`:''}</div>
       <div style="display:flex;gap:6px">${raEstTest(d)&&peutImporter()?`<button class="btn sm ghost" style="color:#b91c1c" data-rasuptest="${d.ID}">🗑 Supprimer ce test</button>`:''}<button class="btn sm" id="raImpRevue" data-raimp="${d.ID}">🖨 Imprimer</button></div></div>`;
+  h+=`<div class="ra-tools" style="margin:8px 0"><input class="search" id="raQR" placeholder="🔍 Filtrer : réf., désignation, réf. fournisseur ou nom du fournisseur" value="${esc(RAV.qr||'')}" style="width:420px"><span class="muted" id="raQRn" style="font-size:12px"></span></div>`;
   h+=[...G.entries()].map(([f,X])=>{const fr=matchFrs(f);const v=X.reduce((s,x)=>s+val(x),0);
-    return `<div class="ra-gh"><b>${esc(f)}</b> ${fr&&fr.Code_Image?`<span class="muted mono">${esc(fr.Code_Image)}</span>`:''} · ${X.length} article${X.length>1?'s':''} · ${raEur(v)}</div>
-    <div class="ra-scroll"><table class="ra-t">${raEnteteArt(ed,'revue',raPrep(d))}<tbody>${X.map(g=>raLigneArt(ctx.get(g.code.toUpperCase())||vide(g.code),ed,'revue',g)).join('')}</tbody></table></div>`;}).join('');
+    return `<div class="ra-grp" data-ranom="${esc(nCore(f+' '+(fr?(fr.Title||'')+' '+(fr.Nom_Court||'')+' '+(fr.Code_Image||''):'')))}"><div class="ra-gh"><b>${esc(f)}</b> ${fr&&fr.Code_Image?`<span class="muted mono">${esc(fr.Code_Image)}</span>`:''} · ${X.length} article${X.length>1?'s':''} · ${raEur(v)}</div>
+    <div class="ra-scroll"><table class="ra-t">${raEnteteArt(ed,'revue',raPrep(d))}<tbody>${X.map(g=>raLigneArt(ctx.get(g.code.toUpperCase())||vide(g.code),ed,'revue',g)).join('')}</tbody></table></div></div>`;}).join('');
   if(RAV.ajouts.length&&ed)h+=`<div class="ra-gh"><b>＋ Articles ajoutés</b></div><div class="ra-scroll"><table class="ra-t"><thead><tr><th>Réf.</th><th>Désignation</th><th class="r">Dispo</th><th class="r">Vtes/mois</th><th class="r">Qté</th><th>Fournisseur</th><th>Client</th><th></th></tr></thead><tbody>${RAV.ajouts.map((x,i)=>{const r=ctx.get(x.code.toUpperCase());
     return `<tr data-raaj="${i}"><td class="mono"><b>${esc(x.code)}</b></td><td>${esc(r?r.a.lib:'')}</td><td class="r">${r?raN0(r.dispo):'—'}</td><td class="r">${r?raN0(r.moyMois):'—'}</td><td class="r"><input class="ra-in" data-raajq inputmode="decimal" value="${esc(x.q)}"></td><td><input class="ra-in frs" data-raajf list="dlFrs" value="${esc(x.frs)}"></td><td><input class="ra-in cli" data-raajc list="dlDaCli" value="${esc(x.cli||'')}" placeholder="stock"></td><td><button class="btn sm ghost" data-raajx="${i}">✕</button></td></tr>`;}).join('')}</tbody></table></div>`;
   if(ed){
@@ -8013,6 +8027,7 @@ document.addEventListener('input',e=>{
   const t=e.target;if(t.id==='raQ'){RAV.q=t.value;clearTimeout(RAV.tq);RAV.tq=setTimeout(()=>{renderReappro();const i=$('raQ');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length);}},350);}
   else if(t.id==='raArtQ'){RAV.artQ=t.value;RAV.artLim=300;clearTimeout(RAV.tq);RAV.tq=setTimeout(()=>{renderReappro();const i=$('raArtQ');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length);}},350);}
   else if(t.id==='raCom')RAV.com=t.value;
+  else if(t.id==='raQR'){RAV.qr=t.value;raFiltrerRevue();}
 });
 // Glisser-déposer l'export sur l'onglet
 document.addEventListener('dragover',e=>{if(CUR_TAB==='reappro'&&raPeutPreparer()&&e.target.closest&&e.target.closest('#sec-reappro'))e.preventDefault();});
@@ -8049,9 +8064,24 @@ function raBcEtiquette(x){
   const eta=x.e.a?dk(x.e.a,'ETA_Port'):'',dd=dk(x.c,'Date_Dispo_Prevue');
   return `${ic} ${esc(cmdNum(x.c.Title)||x.c.Title)} · ${t}${x.e.k==='route'&&eta?' · ETA '+fmtD(eta).slice(0,5):x.e.k==='dispo'&&dd?' '+fmtD(dd).slice(0,5):''}`;
 }
+// BC du portail qui contiennent l'article mais sont déjà entièrement livrés (Image peut encore les compter en commande)
+function raBcLivres(code){
+  const k=String(code||'').trim().toUpperCase();if(!k)return [];const out=[];
+  for(const c of DATA.cmd||[]){let e;try{e=cmdEtat(c);}catch(x){continue;}if(!e||e.k==='annulee')continue;
+    for(const l of cmdLignes(c.ID)){if(estGratuit(l))continue;if(![l.Ref_2,l.Title].some(v=>String(v||'').trim().toUpperCase()===k))continue;
+      let s0;try{s0=artSuivi(l);}catch(x){s0={actif:false};}if(s0.actif&&n0(l.Quantite)-s0.livre<=1e-6)out.push({c,e,q:n0(l.Quantite),d:dk(c,'Date_Commande')||''});}}
+  return out.sort((x,y)=>y.d.localeCompare(x.d));
+}
 function raCdeCellule(r){
   const a=r.a,B=raBcDe(a),qP=Math.round(B.reduce((s,x)=>s+x.reste,0)*1000)/1000;
-  if(!B.length)return `<td class="r">${raN0(a.cde)}${a.cde>0&&(DATA.cmd||[]).length?`<div class="ra-sub" title="Image compte ${raN0(a.cde)} en commande, mais aucun BC ouvert du portail ne contient cet article (BC pas importé, ou ancien BC repris avant le portail).">BC non trouvé</div>`:''}</td>`;
+  if(!B.length){
+    if(!(a.cde>0)||!(DATA.cmd||[]).length)return `<td class="r">${raN0(a.cde)}</td>`;
+    const LV=raBcLivres(a.code);
+    if(LV.length){const x=LV[0],n=cmdNum(x.c.Title)||x.c.Title;
+      const tip=`Image compte ${raN0(a.cde)} en commande, mais le portail a déjà tout reçu sur le BC ${n} (${raN0(x.q)} commandé${x.q>1?'s':''}, ${x.e.lbl}).\nLa réception de ce BC n’est sans doute pas faite dans Image${a.stock<0?' (le stock Image est d’ailleurs négatif : '+raN0(a.stock)+')':''}.\nÀ faire : réceptionner ou solder le BC ${n} dans Image.\nClic : ouvrir le BC dans l’onglet Commandes`;
+      return `<td class="r ra-cde">${raN0(a.cde)}<a href="#" class="ra-bc al" data-gotab="cmd:${x.c.ID}" title="${esc(tip)}">${esc(n)} · livré, à réceptionner dans Image ⚠</a></td>`;}
+    return `<td class="r">${raN0(a.cde)}<div class="ra-sub" title="Image compte ${raN0(a.cde)} en commande, mais aucun BC du portail ne contient cet article (BC pas importé dans le portail, ou ancien BC à solder dans Image).">BC non trouvé</div></td>`;
+  }
   const ecart=Math.abs(qP-(+a.cde||0))>1e-6;
   const tip=B.map(x=>`BC ${cmdNum(x.c.Title)||x.c.Title} (${x.c.Fournisseur||'?'}) : ${raN0(x.q)} commandé${x.reste!==x.q?`, ${raN0(x.reste)} restant à recevoir`:''} · ${x.e.lbl}${x.e.alerte?' · ⚠ '+x.e.alerte.txt:''}`).join('\n')
     +(ecart?`\n⚠ Image : ${raN0(a.cde)} en commande · BC du portail : ${raN0(qP)} restant à recevoir`:'')+'\nClic : ouvrir le BC dans l’onglet Commandes';
