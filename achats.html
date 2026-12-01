@@ -7314,8 +7314,10 @@ function raDetailFrs(g){
     <span class="muted" style="font-size:12px;align-self:center">Délai ${raDelai(g.f,g.typ)} j + cycle ${raFreq(g.f,g.typ)} j · ${R.length} article${R.length>1?'s':''}${auto?(nAcmd?' · recherche : tous les articles suivis qui correspondent':' · rien à commander : articles suivis affichés'):''}</span></div>
     ${R.length?`<div class="ra-scroll"><table class="ra-t">${raEnteteArt(ed,'prep')}<tbody>${R.slice(0,lim).map(r=>raLigneArt(r,ed,'prep')).join('')}</tbody></table></div>${R.some(r=>r.qteCli>0)?'<div class="muted" style="font-size:11.5px;padding:4px 12px">👤 = la quantité proposée inclut du reste à livrer à des clients (détail au survol de la quantité).</div>':''}${R.length>lim?`<div class="muted" style="margin-top:6px">… ${R.length-lim} autres : utilise la recherche.</div>`:''}`:'<div class="muted">Rien à commander chez ce fournisseur. Choisis « Articles suivis » pour tout voir.</div>'}</div>`;
 }
-function raEnteteArt(ed,mode){
-  return `<thead><tr><th>Réf.</th><th>Désignation</th><th>Type</th><th class="r">Stock</th><th class="r" data-tip="En commande dans Image (BC passés, pas encore reçus). Dessous : les BC fournisseurs ouverts du portail qui contiennent l’article, avec leur étape ; clic pour ouvrir le BC. ⚠ : la quantité d’Image ne correspond pas au reste à recevoir des BC du portail.">En cde</th><th class="r" data-tip="Reste à livrer aux clients d’après les BC du Dashboard (détail au survol). « manque » : le stock et les commandes en cours ne couvrent pas. Ajouté à la quantité proposée (👤).">Reste à livrer<br>clients</th><th class="r" data-tip="Stock + en commande − réservé + demandes de stock en cours. Ce qui est déjà promis aux clients (colonne précédente) n’est pas retiré ici, mais l’est pour la couverture, l’état et la quantité proposée.">Dispo</th><th class="r" data-tip="Moyenne mensuelle des 11 mois complets, pic écrêté">Vtes/mois</th><th class="r" data-tip="Stock mini validé (✓) ou proposé (1,5 mois de ventes)">Mini</th><th class="r" data-tip="Nombre de mois de ventes couverts : (disponible − reste à livrer clients) ÷ ventes mensuelles">Couv.<br>(mois)</th><th class="r">Proposé</th>${mode==='prep'?'<th class="r">Qté</th>':'<th class="r">Patricia</th><th class="r">Décision</th>'}<th>Fournisseur</th><th>Client</th><th class="r">Montant</th>${mode==='prep'&&ed?'<th></th>':''}</tr></thead>`;
+// Prénom de qui a préparé la demande (Patricia, ou Nicolas quand il la remplace)
+const raPrep=d=>String((d&&d.Demandeur)||'').trim().split(/\s+/)[0]||'Patricia';
+function raEnteteArt(ed,mode,prep){
+  return `<thead><tr><th>Réf.</th><th>Désignation</th><th>Type</th><th class="r">Stock</th><th class="r" data-tip="En commande dans Image (BC passés, pas encore reçus). Dessous : les BC fournisseurs ouverts du portail qui contiennent l’article, avec leur étape ; clic pour ouvrir le BC. ⚠ : la quantité d’Image ne correspond pas au reste à recevoir des BC du portail.">En cde</th><th class="r" data-tip="Reste à livrer aux clients d’après les BC du Dashboard (détail au survol). « manque » : le stock et les commandes en cours ne couvrent pas. Ajouté à la quantité proposée (👤).">Reste à livrer<br>clients</th><th class="r" data-tip="Stock + en commande − réservé + demandes de stock en cours. Ce qui est déjà promis aux clients (colonne précédente) n’est pas retiré ici, mais l’est pour la couverture, l’état et la quantité proposée.">Dispo</th><th class="r" data-tip="Moyenne mensuelle des 11 mois complets, pic écrêté">Vtes/mois</th><th class="r" data-tip="Stock mini validé (✓) ou proposé (1,5 mois de ventes)">Mini</th><th class="r" data-tip="Nombre de mois de ventes couverts : (disponible − reste à livrer clients) ÷ ventes mensuelles">Couv.<br>(mois)</th><th class="r">Proposé</th>${mode==='prep'?'<th class="r">Qté</th>':`<th class="r" data-tip="Quantité préparée par ${esc(prep||'Patricia')}">${esc(prep||'Patricia')}</th><th class="r">Décision</th>`}<th>Fournisseur</th><th>Client</th><th class="r">Montant</th>${mode==='prep'&&ed?'<th></th>':''}</tr></thead>`;
 }
 // Répartition client / stock : parts = [{cli,q}] ; le reste du total va au stock (même modèle que l'onglet Demandes : une ligne par destination)
 const raNum=v=>{const x=parseNum(String(v??'').trim());return x>0?x:0;};
@@ -7454,14 +7456,14 @@ function raVueRevue(d){
   const tot=GR.reduce((s,g)=>s+val(g),0);const L=GR;
   const statut=d.Statut==='Refusée'?`<div class="warn-ribbon" style="border-radius:8px;margin-bottom:10px">↩ Renvoyée par ${esc(d.Valide_Par||'Fabrice')} le ${fmtD(dk(d,'Date_Validation'))} : ${esc(String(d.Commentaire||'').split('\n')[0])}</div>`:'';
   let h=`<div class="card"><div class="card-b">${statut}
-    <div class="ra-rh"><div><h3 style="margin:0">🧮 ${esc(d.Title)} ${raEstTest(d)?'<span class="ra-e" style="color:#b45309;background:#fff7ed">TEST — sans mail</span> ':''}<span class="st ${d.Statut==='Refusée'?'st-renv':'st-valid'}">${d.Statut==='Refusée'?'Renvoyée à Patricia':'À valider (Fabrice)'}</span></h3>
+    <div class="ra-rh"><div><h3 style="margin:0">🧮 ${esc(d.Title)} ${raEstTest(d)?'<span class="ra-e" style="color:#b45309;background:#fff7ed">TEST — sans mail</span> ':''}<span class="st ${d.Statut==='Refusée'?'st-renv':'st-valid'}">${d.Statut==='Refusée'?'Renvoyée à '+esc(raPrep(d)):'À valider (Fabrice)'}</span></h3>
       <div class="muted" style="font-size:12.5px">Préparée par <b>${esc(d.Demandeur||'?')}</b> le ${fmtD(dk(d,'Date_Demande'))} · ${esc(d.Transport||'')} · ${L.length} article${L.length>1?'s':''} · ≈ <b data-ratot>${raEur(tot)}</b>
       ${path?` · export ${RAV.expP===path?'<i>en lecture…</i>':RAV.exp&&RAV.exp.path===path?'du '+fmtD(RAV.exp.date):`<span style="color:#c62828">illisible${RAV.expErr?' ('+esc(RAV.expErr.slice(0,80))+')':''}</span>`}`:' · <span style="color:#c62828">sans export</span>'}</div>
       ${d.Commentaire&&d.Statut!=='Refusée'?`<div class="pay-com">💬 ${esc(String(d.Commentaire).replace(/^\[Réappro\]\s*/,''))}</div>`:''}</div>
       <div style="display:flex;gap:6px">${raEstTest(d)&&peutImporter()?`<button class="btn sm ghost" style="color:#b91c1c" data-rasuptest="${d.ID}">🗑 Supprimer ce test</button>`:''}<button class="btn sm" id="raImpRevue" data-raimp="${d.ID}">🖨 Imprimer</button></div></div>`;
   h+=[...G.entries()].map(([f,X])=>{const fr=matchFrs(f);const v=X.reduce((s,x)=>s+val(x),0);
     return `<div class="ra-gh"><b>${esc(f)}</b> ${fr&&fr.Code_Image?`<span class="muted mono">${esc(fr.Code_Image)}</span>`:''} · ${X.length} article${X.length>1?'s':''} · ${raEur(v)}</div>
-    <div class="ra-scroll"><table class="ra-t">${raEnteteArt(ed,'revue')}<tbody>${X.map(g=>raLigneArt(ctx.get(g.code.toUpperCase())||vide(g.code),ed,'revue',g)).join('')}</tbody></table></div>`;}).join('');
+    <div class="ra-scroll"><table class="ra-t">${raEnteteArt(ed,'revue',raPrep(d))}<tbody>${X.map(g=>raLigneArt(ctx.get(g.code.toUpperCase())||vide(g.code),ed,'revue',g)).join('')}</tbody></table></div>`;}).join('');
   if(RAV.ajouts.length&&ed)h+=`<div class="ra-gh"><b>＋ Articles ajoutés</b></div><div class="ra-scroll"><table class="ra-t"><thead><tr><th>Réf.</th><th>Désignation</th><th class="r">Dispo</th><th class="r">Vtes/mois</th><th class="r">Qté</th><th>Fournisseur</th><th>Client</th><th></th></tr></thead><tbody>${RAV.ajouts.map((x,i)=>{const r=ctx.get(x.code.toUpperCase());
     return `<tr data-raaj="${i}"><td class="mono"><b>${esc(x.code)}</b></td><td>${esc(r?r.a.lib:'')}</td><td class="r">${r?raN0(r.dispo):'—'}</td><td class="r">${r?raN0(r.moyMois):'—'}</td><td class="r"><input class="ra-in" data-raajq inputmode="decimal" value="${esc(x.q)}"></td><td><input class="ra-in frs" data-raajf list="dlFrs" value="${esc(x.frs)}"></td><td><input class="ra-in cli" data-raajc list="dlDaCli" value="${esc(x.cli||'')}" placeholder="stock"></td><td><button class="btn sm ghost" data-raajx="${i}">✕</button></td></tr>`;}).join('')}</tbody></table></div>`;
   if(ed){
@@ -7469,9 +7471,9 @@ function raVueRevue(d){
     h+=`<div class="ra-aj">${opts}<b>＋ Ajouter un article</b><input id="raAjCode" list="dlRaArt" placeholder="réf. Réseaux Plus" class="mono" style="width:150px"><input id="raAjQ" placeholder="qté" inputmode="decimal" style="width:70px"><button class="btn sm" id="raAjOk">Ajouter</button>
       ${mode==='decider'?'<span class="muted" style="font-size:12px">✕ = ne pas commander. « ＋ client » = réserver une partie pour un client, le reste va au stock. Fournisseur changé = pour cette commande seulement. Mini saisi = validé pour la suite.</span>':''}</div>`;
   }
-  if(mode==='decider')h+=`<div class="ra-pied"><textarea id="raComF" rows="1" placeholder="Commentaire (vu par Patricia)" style="flex:1;min-width:220px"></textarea><button class="btn danger" id="raRenvoyer" data-raid="${d.ID}">↩ Renvoyer à Patricia</button><button class="btn primary" id="raValider" data-raid="${d.ID}">✓ Valider la commande</button></div>`;
+  if(mode==='decider')h+=`<div class="ra-pied"><textarea id="raComF" rows="1" placeholder="Commentaire (vu par ${esc(raPrep(d))})" style="flex:1;min-width:220px"></textarea><button class="btn danger" id="raRenvoyer" data-raid="${d.ID}">↩ Renvoyer à ${esc(raPrep(d))}</button><button class="btn primary" id="raValider" data-raid="${d.ID}">✓ Valider la commande</button></div>`;
   else if(mode==='reprendre')h+=`<div class="ra-pied"><span class="muted">Corrige les quantités puis renvoie à Fabrice.</span><span style="flex:1"></span><button class="btn ghost" id="raAbandon" data-raid="${d.ID}" style="color:#b91c1c">🗑 Abandonner</button><button class="btn primary" id="raRenvoyerF" data-raid="${d.ID}">📨 Renvoyer à Fabrice</button></div>`;
-  else h+=`<div class="muted" style="margin-top:10px">${d.Statut==='À valider'?'En attente de la décision de Fabrice.':'Renvoyée à Patricia.'}</div>`;
+  else h+=`<div class="muted" style="margin-top:10px">${d.Statut==='À valider'?'En attente de la décision de Fabrice.':'Renvoyée à '+esc(raPrep(d))+'.'}</div>`;
   return h+'</div></div>';
 }
 // Applique les décisions (quantités, fournisseur, répartition client / stock, ajouts, minis) ; renvoie les lignes restantes
@@ -7537,7 +7539,7 @@ async function raValider(id){
       <div style="margin-top:10px">Valider <b>${esc(d.Title)}</b> <b>sans ${O.length>1?'ces articles':'cet article'}</b> ?<br><span class="muted" style="font-size:12px">« Annuler » te ramène sur ${O.length>1?'les lignes concernées':'la ligne concernée'} pour saisir une quantité (↺ remet la quantité proposée).</span></div>`,`✓ Valider sans ${O.length>1?'ces '+O.length+' articles':'cet article'}`,'danger');
     if(!ok){raSignalerOubliees(O);return;}
   }
-  else if(!await showConfirm('Valider la commande',`Valider <b>${esc(d.Title)}</b> ?<br>Les lignes à 0 sont retirées, la demande passe « À commander » et Patricia est prévenue par mail.`,'✓ Valider'))return;
+  else if(!await showConfirm('Valider la commande',`Valider <b>${esc(d.Title)}</b> ?<br>Les lignes à 0 sont retirées, la demande passe « À commander » et un mail part pour la saisie dans Image.`,'✓ Valider'))return;
   const u=raUser();busyOn('Validation…');
   try{
     const {rest,clis,motif,res}=await raAppliquer(d);
@@ -7553,12 +7555,12 @@ async function raValider(id){
 async function raRenvoyer(id){
   const d=(DATA.da||[]).find(x=>x.ID===id);if(!d)return;
   const com0=String(($('raComF')||{}).value||'').trim();
-  if(!await showConfirm('Renvoyer à Patricia',`Renvoyer <b>${esc(d.Title)}</b> à Patricia ?<br><textarea id="raMotifR" rows="2" style="width:100%;margin-top:8px" placeholder="Ce qu’elle doit revoir">${esc(com0)}</textarea><div class="muted" style="font-size:12px;margin-top:4px">Tes changements de quantités ne sont pas enregistrés : note-les dans le motif.</div>`,'↩ Renvoyer','danger'))return;
+  if(!await showConfirm('Renvoyer à '+raPrep(d),`Renvoyer <b>${esc(d.Title)}</b> à ${esc(raPrep(d))} ?<br><textarea id="raMotifR" rows="2" style="width:100%;margin-top:8px" placeholder="Ce qu’il faut revoir">${esc(com0)}</textarea><div class="muted" style="font-size:12px;margin-top:4px">Tes changements de quantités ne sont pas enregistrés : note-les dans le motif.</div>`,'↩ Renvoyer','danger'))return;
   const m=(($('raMotifR')||{}).value||'').trim()||'à revoir';const u=raUser();
   try{
     const b={Statut:'Refusée',Valide_Par:_trunc(u),Date_Validation:toSP(todayKey()),Commentaire:`[Renvoi ${u.split(' ')[0]||'Fabrice'}] ${m}`+(d.Commentaire?'\n'+d.Commentaire:'')};
     await spPatch('Demandes_Achat',id,raSansMail(d,{...b,Notif:'Refusée',Resume_Notif:raResumeHtml(d,daLignes(id).map(l=>raLigneResume(l)),`La commande de réapprovisionnement a été <b>renvoyée</b> par ${esc(u)}.`,'Motif : <b>'+esc(m)+'</b>')}),d);
-    raResetDecision();await reloadAll();renderReappro();toast(`${d.Title} renvoyée à Patricia`,'ok');
+    raResetDecision();await reloadAll();renderReappro();toast(`${d.Title} renvoyée à ${raPrep(d)}`,'ok');
   }catch(e){toast('🔴 '+e.message,'ko');}
 }
 async function raRenvoyerFabrice(id){
