@@ -7286,7 +7286,7 @@ function raVuePreparer(){
   h+=`<div class="card"><div class="ra-scroll"><table class="ra-t ra-frs"><thead><tr>${ed?'<th style="width:30px"></th>':''}<th>Fournisseur</th><th>Achat</th><th class="r" data-tip="Délai d’approvisionnement + intervalle entre deux commandes (jours)">Délai + cycle</th><th>Dernière réappro</th><th>Prochaine</th><th class="r">Suivis</th><th class="r">À commander</th><th class="r">Valeur</th><th class="r">Ruptures</th><th></th></tr></thead><tbody>
   ${GV.map(g=>{const o=RAV.ouv===g.code;const L=raDelai(g.f,g.typ),R=raFreq(g.f,g.typ);
     return `<tr class="ra-fr ${o?'on':''}" data-raouv="${esc(g.code)}">${ed?`<td><input type="checkbox" data-rasel="${esc(g.code)}" ${RAV.sel.has(g.code)?'checked':''} ${g.revue?'disabled title="Revue déjà en cours chez Fabrice"':''}></td>`:''}
-      <td><b>${esc(raFrsNom(g.f,g.code))}</b> <span class="muted mono">${esc(g.code)}</span>${g.f?'':' <span class="ra-e" style="color:#b45309;background:#fff7ed" data-tip="Code absent de la liste Fournisseurs (colonne Code_Image) : délais par défaut.">fiche ?</span>'}${g.revue?' <span class="ra-e" style="color:#5b5bd6;background:#eeeefc">revue en cours</span>':''}</td>
+      <td><b>${esc(raFrsNom(g.f,g.code))}</b> <span class="muted mono">${esc(g.code)}</span>${g.f?'':' <span class="ra-e" style="color:#b45309;background:#fff7ed" data-tip="Code absent de la liste Fournisseurs (colonne Code_Image) : délais par défaut.">fiche ?</span>'}${g.revue?' <span class="ra-e" style="color:#5b5bd6;background:#eeeefc">revue en cours</span>':''}${raAnoBadges(raAnoFrs(g))}</td>
       <td>${esc(g.typ)}</td><td class="r">${L} + ${R} j</td><td>${g.der?fmtD(g.der):'<span class="muted">jamais</span>'}</td>
       <td>${g.proch?`<span class="${g.du?'ra-due':''}">${fmtD(g.proch)}</span>`:'<span class="ra-due">maintenant</span>'}</td>
       <td class="r">${g.suivis}</td><td class="r"><b>${g.acmd||''}</b></td><td class="r">${raEur(g.val)}</td><td class="r" style="color:${g.rupt?'#c62828':'inherit'}">${g.rupt||''}</td>
@@ -7416,7 +7416,7 @@ async function raEnvoyer(){
   const grp=new Map();L.forEach(x=>{const t=raTypeAchat(x.f,x.r.a)==='Local'?'Local':'Maritime';(grp.get(t)||grp.set(t,[]).get(t)).push(x);});
   const nFrs=new Set(L.map(x=>x.f?x.f.ID:x.r.frsCode)).size;
   // Commandes à mettre à jour (Image ≠ portail) : on alerte, on ne bloque pas
-  const AN=L.map(x=>raAnomalieCde(x.r)).filter(Boolean);
+  const AN=raLignes().filter(r=>RAV.sel.has(r.frsCode)&&(r.suivi||raQte(r)>0)).map(raAnomalieCde).filter(Boolean);
   const box=document.querySelector('#ovConfirm .cbox'),no=$('cNo');const bs=box?[box.style.width,box.style.top,box.style.maxHeight,box.style.overflow]:null,noTxt=no?no.textContent:'';
   if(AN.length){if(box)Object.assign(box.style,{width:'min(860px,96vw)',top:'3%',maxHeight:'94vh',overflow:'auto'});if(no)no.textContent='✋ Arrêter pour corriger';}
   const okEnv=await showConfirm('Envoyer à Fabrice',raAnomaliesHtml(AN)+`<b>${L.length}</b> ligne${L.length>1?'s':''} chez <b>${nFrs}</b> fournisseur${nFrs>1?'s':''} (≈ ${raEur(L.reduce((s,x)=>s+x.q*x.r.a.pu,0))}).<br>Fabrice reçoit un mail et décide ligne par ligne.${grp.size>1?'<br><span class="muted">Deux demandes sont créées : une pour l’import, une pour le local.</span>':''}${sansFiche.length?`<div class="warn-ribbon" style="border-radius:6px;margin-top:8px">Codes absents de la liste Fournisseurs : ${esc(sansFiche.join(', '))}. Les lignes partent avec le code seul.</div>`:''}`,AN.length?'📨 Envoyer quand même':'📨 Envoyer');
@@ -8071,12 +8071,24 @@ function raBcEtiquette(x){
   return `${ic} ${esc(cmdNum(x.c.Title)||x.c.Title)} · ${t}${x.e.k==='route'&&eta?' · ETA '+fmtD(eta).slice(0,5):x.e.k==='dispo'&&dd?' '+fmtD(dd).slice(0,5):''}`;
 }
 // BC du portail qui contiennent l'article mais sont déjà entièrement livrés (Image peut encore les compter en commande)
+let RA_LIV=null;
 function raBcLivres(code){
-  const k=String(code||'').trim().toUpperCase();if(!k)return [];const out=[];
-  for(const c of DATA.cmd||[]){let e;try{e=cmdEtat(c);}catch(x){continue;}if(!e||e.k==='annulee')continue;
-    for(const l of cmdLignes(c.ID)){if(estGratuit(l))continue;if(![l.Ref_2,l.Title].some(v=>String(v||'').trim().toUpperCase()===k))continue;
-      let s0;try{s0=artSuivi(l);}catch(x){s0={actif:false};}if(s0.actif&&n0(l.Quantite)-s0.livre<=1e-6)out.push({c,e,q:n0(l.Quantite),d:dk(c,'Date_Commande')||''});}}
-  return out.sort((x,y)=>y.d.localeCompare(x.d));
+  const k=String(code||'').trim().toUpperCase();if(!k)return [];
+  const ck=(DATA.cmd||[]).length+'|'+(DATA.lcmd||[]).length+'|'+((RX&&RX.lig)||[]).length+'|'+((DATA.arr||[]).length);
+  if(!RA_LIV||RA_LIV.ck!==ck){const m=new Map(),nk=v=>String(v||'').trim().toUpperCase();
+    for(const c of DATA.cmd||[]){let e;try{e=cmdEtat(c);}catch(x){continue;}if(!e||e.k==='annulee')continue;
+      for(const l of cmdLignes(c.ID)){if(estGratuit(l))continue;let s0;try{s0=artSuivi(l);}catch(x){s0={actif:false};}
+        if(!(s0.actif&&n0(l.Quantite)-s0.livre<=1e-6))continue;const x={c,e,q:n0(l.Quantite),d:dk(c,'Date_Commande')||''};
+        const vus=new Set();for(const r of [nk(l.Ref_2),nk(l.Title)])if(r&&!vus.has(r)){vus.add(r);(m.get(r)||m.set(r,[]).get(r)).push(x);}}}
+    for(const L of m.values())L.sort((x,y)=>y.d.localeCompare(x.d));RA_LIV={ck,m};}
+  return RA_LIV.m.get(k)||[];
+}
+// Articles d'un fournisseur dont les commandes Image et portail ne concordent pas (articles suivis ou à commander)
+function raAnoFrs(g){if(!g._ano)g._ano=g.R.filter(r=>r.suivi||raQte(r)>0).map(raAnomalieCde).filter(Boolean);return g._ano;}
+const RA_ANO_T={absent:['❓','BC manquant','BC manquants','#b91c1c','#fef2f2'],livre:['📦','à réceptionner dans Image','à réceptionner dans Image','#9a3412','#fff7ed'],ecart:['⚠','écart de quantité','écarts de quantité','#92400e','#fffbeb']};
+function raAnoBadges(A){
+  return ['absent','livre','ecart'].map(k=>{const X=A.filter(x=>x.k===k);if(!X.length)return '';const t=RA_ANO_T[k];
+    return ` <span class="ra-e" style="color:${t[3]};background:${t[4]};border:1px solid ${t[3]}33" data-tip="${esc(X.map(x=>`${x.r.a.code} : ${x.txt}`).join('\n')+'\n→ '+X[0].act)}">${t[0]} ${X.length} ${X.length>1?t[2]:t[1]}</span>`;}).join('');
 }
 // Écart entre les commandes d'Image et les BC du portail, pour un article : null si tout concorde
 function raAnomalieCde(r){
@@ -8090,10 +8102,12 @@ function raAnomalieCde(r){
 }
 function raAnomaliesHtml(AN){
   if(!AN.length)return '';
-  const T=[['livre','📦 Livré dans le portail, pas réceptionné dans Image'],['absent','❓ BC absent du portail'],['ecart','⚠ Quantité différente entre Image et le BC du portail']];
+  const T=[['absent','❓ BC absent du portail'],['livre','📦 Livré dans le portail, pas réceptionné dans Image'],['ecart','⚠ Quantité différente entre Image et le BC du portail']];
   const lig=x=>`<tr><td style="padding:3px 8px 3px 0;white-space:nowrap"><b class="mono">${esc(x.r.a.code)}</b> <span class="muted">${esc(nomCourtTxt(raFrsNom(x.r.f,x.r.frsCode)))}</span></td><td style="padding:3px 8px">${esc(x.txt)}<div class="muted" style="font-size:11.5px">→ ${esc(x.act)}</div></td></tr>`;
   return `<div class="warn-ribbon" style="border-radius:8px;margin-bottom:10px"><b>⚠ ${AN.length} article${AN.length>1?'s ont':' a'} des commandes à mettre à jour</b> : Image et le portail ne disent pas la même chose, la quantité proposée peut être fausse.<br>
     <b>Tu peux arrêter l’envoi</b> pour les régulariser (puis redéposer une Query 19), <b>ou envoyer quand même</b> : Fabrice verra les mêmes alertes sur son écran.</div>
+    <div style="font-size:12.5px;margin-bottom:6px"><b>Fournisseurs concernés :</b>${(()=>{const F=new Map();AN.forEach(x=>{const k=x.r.frsCode;(F.get(k)||F.set(k,[]).get(k)).push(x);});
+      return [...F.entries()].sort((a,b)=>b[1].some(x=>x.k==='absent')-a[1].some(x=>x.k==='absent')||b[1].length-a[1].length).map(([k,X])=>`<div style="margin:3px 0"><b>${esc(raFrsNom(X[0].r.f,k))}</b>${raAnoBadges(X)}</div>`).join('');})()}</div>
     <div style="max-height:44vh;overflow:auto;font-size:12.5px;margin-bottom:10px">${T.map(([k,l])=>{const X=AN.filter(x=>x.k===k);return X.length?`<div style="font-weight:700;margin:8px 0 4px">${l} (${X.length})</div><table style="border-collapse:collapse">${X.map(lig).join('')}</table>`:'';}).join('')}</div>`;
 }
 function raCdeCellule(r){
@@ -8104,7 +8118,7 @@ function raCdeCellule(r){
     if(LV.length){const x=LV[0],n=cmdNum(x.c.Title)||x.c.Title;
       const tip=`Image compte ${raN0(a.cde)} en commande, mais le portail a déjà tout reçu sur le BC ${n} (${raN0(x.q)} commandé${x.q>1?'s':''}, ${x.e.lbl}).\nLa réception de ce BC n’est sans doute pas faite dans Image${a.stock<0?' (le stock Image est d’ailleurs négatif : '+raN0(a.stock)+')':''}.\nÀ faire : réceptionner ou solder le BC ${n} dans Image.\nClic : ouvrir le BC dans l’onglet Commandes`;
       return `<td class="r ra-cde">${raN0(a.cde)}<a href="#" class="ra-bc al" data-gotab="cmd:${x.c.ID}" title="${esc(tip)}">${esc(n)} · livré, à réceptionner dans Image ⚠</a></td>`;}
-    return `<td class="r">${raN0(a.cde)}<div class="ra-sub" title="Image compte ${raN0(a.cde)} en commande, mais aucun BC du portail ne contient cet article (BC pas importé dans le portail, ou ancien BC à solder dans Image).">BC non trouvé</div></td>`;
+    return `<td class="r">${raN0(a.cde)}<div class="ra-sub" title="Image compte ${raN0(a.cde)} en commande, mais aucun BC du portail ne contient cet article (BC pas importé dans le portail, ou ancien BC à solder dans Image).">❓ BC manquant</div></td>`;
   }
   const ecart=Math.abs(qP-(+a.cde||0))>1e-6;
   const tip=B.map(x=>`BC ${cmdNum(x.c.Title)||x.c.Title} (${x.c.Fournisseur||'?'}) : ${raN0(x.q)} commandé${x.reste!==x.q?`, ${raN0(x.reste)} restant à recevoir`:''} · ${x.e.lbl}${x.e.alerte?' · ⚠ '+x.e.alerte.txt:''}`).join('\n')
