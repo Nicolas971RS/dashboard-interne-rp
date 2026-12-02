@@ -7261,11 +7261,15 @@ function ralSuggestBC(){
   if(q.length<3){box.style.display='none';box.innerHTML='';return;}
   const racines=[...new Set((DATA.suivi||[]).map(i=>String(f(i,'Title')||'').trim())
     .filter(t=>t&&t.toLowerCase().includes(q)).map(t=>bcRacine(t).toUpperCase()))];
-  const res=racines.map(r=>({r,d:dossierResume(r)})).filter(x=>x.d.lignes.length).slice(0,8);
+  const res=racines.map(r=>({r,d:dossierResume(r)})).filter(x=>x.d.lignes.length||x.d.root).slice(0,8);
   if(!res.length){box.style.display='none';box.innerHTML='';return;}
   box.style.display='flex';
   box.innerHTML='<span style="font-size:11px;color:rgba(255,255,255,.6);align-self:center">Dossiers BC :</span>'+res.map(({r,d})=>{
     const nom=f(d.root||{},'Title')||r;
+    if(!d.lignes.length)return`<button type="button" onclick="openReconstituerBC('${_escD(nom).replace(/'/g,"\\'")}')" title="Aucune ligne article : reconstituer le suivi à partir du devis et des BL" style="background:#fff;border:none;border-left:4px solid #64748b;border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12px;text-align:left;font-family:inherit;line-height:1.3">
+      <strong style="font-family:var(--font-mono)">${_escD(nom)}</strong> <span style="color:var(--text-muted)">${_escD(getClient(d.root))}</span><br>
+      <span style="color:#64748b;font-weight:700;font-size:11px">Aucun suivi</span> <span style="color:var(--blue);font-size:11px;font-weight:700">· 🧩 Reconstituer</span>
+    </button>`;
     return`<button type="button" onclick="openDossierBC('${_escD(nom).replace(/'/g,"\\'")}')" style="background:#fff;border:none;border-left:4px solid ${d.coul};border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12px;text-align:left;font-family:inherit;line-height:1.3">
       <strong style="font-family:var(--font-mono)">${_escD(nom)}</strong> <span style="color:var(--text-muted)">${_escD(d.root?getClient(d.root):'')}</span><br>
       <span style="color:${d.coul};font-weight:700;font-size:11px">${d.etat}</span> <span style="color:var(--text-muted);font-size:11px">· ${d.soldees}/${d.lignes.length} lignes soldées${d.bcs.length>1?` · ${d.bcs.length-1} BC partiel${d.bcs.length>2?'s':''}`:''}</span>
@@ -7393,6 +7397,7 @@ function openDossierBC(racine,silencieux){
       <div style="display:flex;gap:6px">
         ${d.root&&lignesRALduBC(d.root).length?`<button class="btn" style="height:28px;font-size:12px" onclick="imprimerResteBC(${d.root.ID})">🖨️ Imprimer le reste</button>${sessionPrepBC(d.root)?'':`<button class="btn" style="height:28px;font-size:12px;background:#d97706;color:#fff;border-color:#d97706" onclick="faireBCPreparer(${d.root.ID})">📦 Faire préparer le reste</button>`}`:''}
         ${d.root?`<button class="btn" style="height:28px;font-size:12px;color:#047857;border-color:#6ee7b7" onclick="openSuiviClient(${d.root.ID})">📞 Suivi client</button><button class="btn navy" style="height:28px;font-size:12px" onclick="openBCPanel(${d.root.ID})">Fiche BC</button>`:''}
+        ${d.root?`<button class="btn" style="height:28px;font-size:12px" title="Recalculer commandé / livré à partir du devis et des BL en PDF" onclick="openReconstituerBC('${_escD(titreRoot).replace(/'/g,"\\'")}')">🧩 Reconstituer</button>`:''}
         <button class="btn" style="height:28px;font-size:12px" onclick="fermerDossierBC()">✕ Fermer</button>
       </div>
     </div>
@@ -7443,6 +7448,198 @@ function filtrerDossierBC(f,silencieux){
   host.querySelectorAll('.dos-kpi').forEach(k=>{k.style.boxShadow=k.dataset.f===f?'0 0 0 2px var(--blue) inset':'';});
   const tb=host.querySelector('tr[data-cat]')?.parentElement;
   if(tb){let vide=tb.querySelector('.dos-vide');if(!vis&&tot){if(!vide){tb.insertAdjacentHTML('beforeend','<tr class="empty-row dos-vide"><td colspan="9">Aucune ligne dans ce filtre</td></tr>');}}else if(vide)vide.remove();}
+}
+
+// ═══ RECONSTITUER LE SUIVI D'UN BC (devis + BL en PDF) ═══
+// Pour un BC ancien jamais suivi : Cmdé = devis, Livré = somme des BL (PDF ou saisie
+// manuelle), historique « BL (qté) » par ligne. Rien n'est écrit avant validation et
+// aucune session magasin n'est touchée (les BL sont déjà livrés).
+let _rc=null;
+const _rcRef=s=>String(s||'').trim().toUpperCase();
+async function _rcTextePdf(buf){
+  const pdfjsLib=await chargerPdfjs();
+  const pdf=await pdfjsLib.getDocument({data:new Uint8Array(buf)}).promise;
+  let t='';
+  for(let p=1;p<=pdf.numPages;p++){const tc=await(await pdf.getPage(p)).getTextContent();t+=tc.items.map(i=>i.str).join(' ')+'\n';}
+  return t;
+}
+function openReconstituerBC(racine){
+  const d=dossierResume(racine);
+  if(!d.root){toast('❌ BC d’origine '+racine+' introuvable','ko');return;}
+  const root=d.root,lr=_lignesDuBC(root.ID);
+  _rc={racine:f(root,'Title')||racine,rootId:root.ID,devis:null,bls:[],manuel:''};
+  openModal('🧩 Reconstituer le suivi — '+_rc.racine,`
+    <div style="font-size:12.5px;color:var(--text-secondary);line-height:1.55;margin-bottom:10px">
+      Pour un BC livré sans suivi : le <strong>devis</strong> donne le commandé, les <strong>BL</strong> donnent le livré.
+      Tu contrôles le tableau, puis <strong>Valider</strong> écrit les lignes sur <strong>${_escD(_rc.racine)}</strong>
+      (${_escD(getClient(root)||'')}). Aucune session magasin n'est créée ni modifiée.
+      ${lr.length?`<br>⚠️ Ce BC a déjà <strong>${lr.length} ligne${lr.length>1?'s':''}</strong> : elles seront mises à jour (même référence), pas dupliquées.`:''}
+    </div>
+    <div class="fg"><label>1. Devis (PDF)${lr.length?' — facultatif : sans devis, le commandé actuel est gardé':''}</label>
+      <input type="file" id="rc-devis" accept=".pdf" onchange="rcLireDevis(this.files[0])"><div id="rc-devis-info" style="font-size:12px;margin-top:4px"></div></div>
+    <div class="fg"><label>2. BL (PDF, plusieurs à la fois)</label>
+      <input type="file" id="rc-bl" accept=".pdf" multiple onchange="rcLireBLs(this.files)"></div>
+    <div class="fg"><label>3. BL sans PDF (copie d'écran) — une ligne par article : <code>N°BL  référence  quantité</code></label>
+      <textarea id="rc-manuel" rows="3" placeholder="821351 040B50 2&#10;821355 180300 10" style="width:100%;font-family:var(--font-mono);font-size:12px" oninput="_rc.manuel=this.value;rcRendre()"></textarea></div>
+    <div id="rc-res" style="margin-top:6px"></div>`,rcEnregistrer);
+  const b=document.querySelector('#modal-ov .modal-box');if(b)b.style.width='1100px';
+  rcRendre();
+}
+async function rcLireDevis(file){
+  const info=document.getElementById('rc-devis-info');if(!file)return;
+  info.textContent='⏳ Lecture du devis…';
+  try{
+    const buf=await file.arrayBuffer();
+    const r=await lireDevisPDF(buf.slice(0),m=>{info.textContent='⏳ '+m;});
+    const m=new Map();
+    r.lignes.forEach(l=>{const k=_rcRef(l.brut);const x=m.get(k);if(x)x.qte+=l.qte;else m.set(k,{ref:String(l.brut).trim(),des:l.des,qte:l.qte});});
+    const num=(String(r.texte||'').match(/(?<!\d)(7\d{5})(?!\d)/)||[])[1]||'';
+    _rc.devis={nom:file.name,num,lignes:[...m.values()]};
+    info.innerHTML=`✅ ${m.size} articles lus${num?' — devis '+num:''}${r.methode==='ocr'?' (scan : vérifie les quantités)':''}`;
+  }catch(e){_rc.devis=null;info.textContent='❌ '+e.message;}
+  rcRendre();
+}
+async function rcLireBLs(files){
+  const res=document.getElementById('rc-res');
+  for(const file of [...(files||[])]){
+    if(res)res.innerHTML=`<div style="font-size:12px">⏳ Lecture de ${_escD(file.name)}…</div>`;
+    try{
+      const buf=await file.arrayBuffer();
+      const [p,txt]=await Promise.all([lireBLPdf(buf.slice(0)),_rcTextePdf(buf.slice(0))]);
+      if(!p.numero){toast('⚠️ '+file.name+' : N° de BL illisible','ko');continue;}
+      const T=txt.toUpperCase().replace(/\s+/g,'');
+      const R=_rc.racine.toUpperCase().replace(/\s+/g,'');
+      const autresBC=[...new Set((txt.toUpperCase().match(/\b[A-Z]{2,5}\d{2}-\d{3,5}\b/g)||[]).filter(x=>x.replace(/\s+/g,'')!==R&&!R.startsWith(x)))];
+      const bcOk=T.includes(R);
+      const root=(DATA.suivi||[]).find(i=>i.ID===_rc.rootId);
+      const cl=_normTxt(getClient(root)||''),clBL=_normTxt(p.client||'');
+      const clientOk=!cl||!clBL||cl.includes(clBL)||clBL.includes(cl);
+      _rc.bls=_rc.bls.filter(b=>b.numero!==p.numero);
+      _rc.bls.push({numero:p.numero,client:p.client,codeClient:p.codeClient,source:'PDF',fichier:file.name,
+        lignes:p.lignes.map(l=>({ref:l.ref,des:l.design,qte:l.qte})),bcOk,autresBC,clientOk,inclus:clientOk&&(bcOk||!autresBC.length)});
+    }catch(e){toast('❌ '+file.name+' : '+e.message,'ko');}
+  }
+  const inp=document.getElementById('rc-bl');if(inp)inp.value='';
+  rcRendre();
+}
+function _rcManuel(){
+  const m=new Map(),err=[];
+  String(_rc.manuel||'').split(/\n/).map(s=>s.trim()).filter(Boolean).forEach(s=>{
+    const x=s.match(/^(\d{6})[\s;,]+([0-9A-Za-z.\-\/]+)[\s;,]+(\d+(?:[.,]\d+)?)(?:[\s;,]+(.*))?$/);
+    if(!x){err.push(s);return;}
+    const b=m.get(x[1])||m.set(x[1],{numero:x[1],source:'saisie',lignes:[],bcOk:true,autresBC:[],clientOk:true,inclus:true}).get(x[1]);
+    b.lignes.push({ref:x[2],des:(x[4]||'').trim(),qte:parseFloat(x[3].replace(',','.'))});
+  });
+  return{bls:[...m.values()],err};
+}
+// Calcul : une entrée par référence (devis puis hors devis)
+function rcCalcul(){
+  const root=(DATA.suivi||[]).find(i=>i.ID===_rc.rootId);
+  const d=dossierResume(_rc.racine);
+  const lr=_lignesDuBC(_rc.rootId);
+  const man=_rcManuel();
+  const pdfNums=new Set(_rc.bls.map(b=>b.numero));
+  const bls=[..._rc.bls,...man.bls.filter(b=>!pdfNums.has(b.numero))].sort((a,b)=>a.numero.localeCompare(b.numero));
+  const inc=bls.filter(b=>b.inclus);const incNums=new Set(inc.map(b=>b.numero));
+  const art=new Map();
+  const get=(ref,des)=>{const k=_rcRef(ref);let a=art.get(k);if(!a){a={ref:String(ref).trim(),des:des||'',cmd:0,devis:false,liv:[],ligne:null};art.set(k,a);}if(!a.des&&des)a.des=des;return a;};
+  (_rc.devis?.lignes||[]).forEach(l=>{const a=get(l.ref,l.des);a.cmd+=l.qte;a.devis=true;});
+  lr.forEach(l=>{const a=get(f(l,'R_x00e9_f_x00e9_rence')||f(l,'Produit_x002f_D_x00e9_signation'),f(l,'Produit_x002f_D_x00e9_signation'));a.ligne=l;if(!_rc.devis){a.cmd=parseFloat(f(l,'Quantit_x00e9_command_x00e9_e'))||0;a.devis=true;}});
+  inc.forEach(b=>b.lignes.forEach(l=>{const a=get(l.ref,l.des);const x=a.liv.find(e=>e.bl===b.numero);if(x)x.qte+=l.qte;else a.liv.push({bl:b.numero,qte:l.qte});}));
+  // Historique déjà présent sur la racine pour des BL non fournis : conservé
+  art.forEach(a=>{
+    a.garde=a.ligne?parseBLHistorique(f(a.ligne,'BLSign_x00e9_')||'').filter(e=>!incNums.has(e.bl)):[];
+    a.liv.sort((x,y)=>x.bl.localeCompare(y.bl));
+    a.total=a.liv.reduce((t,e)=>t+e.qte,0)+a.garde.reduce((t,e)=>t+(e.qte||0),0);
+    if(!a.devis)a.cmdFinal=Math.max(a.total,parseFloat(f(a.ligne||{},'Quantit_x00e9_command_x00e9_e'))||0);else a.cmdFinal=a.cmd;
+    a.histo=[...a.garde,...a.liv].sort((x,y)=>x.bl.localeCompare(y.bl)).map(e=>e.qte!=null?`${e.bl} (${+e.qte.toFixed(2)})`:e.bl).join(' · ');
+  });
+  // Saisies existantes sur les BC partiels (comparées aux BL fournis)
+  const partiels=d.bcs.filter(b=>b!==d.root&&String(f(b,'N_x00b0_BL')||'').trim());
+  const alertes=[];
+  partiels.forEach(b=>{
+    const bl=String(f(b,'N_x00b0_BL')).trim();
+    const ls=_lignesDuBC(b.ID).filter(l=>Number(f(l,'Quantit_x00e9_livr_x00e9_e')||0)>0);
+    if(!incNums.has(bl)){
+      if(!ls.length)return;
+      const conn=ls.filter(l=>art.has(_rcRef(f(l,'R_x00e9_f_x00e9_rence')))),ign=ls.length-conn.length;
+      alertes.push(`BL <strong>${_escD(bl)}</strong> (${_escD(f(b,'Title'))}) non fourni ici : `+
+        (conn.length?`${conn.map(l=>_escD(f(l,'R_x00e9_f_x00e9_rence'))+' ×'+Number(f(l,'Quantit_x00e9_livr_x00e9_e'))).join(', ')} ${conn.length>1?'seront ajoutés':'sera ajouté'} automatiquement au suivi au prochain chargement. Si ce BL n'appartient pas à ce BC, supprime ce BC partiel.`:'')+
+        (ign?`${conn.length?' ':''}${ign} article${ign>1?'s':''} absent${ign>1?'s':''} du BC : ignoré${ign>1?'s':''}.`:''));
+      return;}
+    const blx=inc.find(x=>x.numero===bl);
+    ls.forEach(l=>{
+      const r=_rcRef(f(l,'R_x00e9_f_x00e9_rence')),q=Number(f(l,'Quantit_x00e9_livr_x00e9_e')||0);
+      const p=blx.lignes.filter(x=>_rcRef(x.ref)===r).reduce((t,x)=>t+x.qte,0);
+      if(!p)alertes.push(`BL <strong>${_escD(bl)}</strong> : <span class="mono">${_escD(f(l,'R_x00e9_f_x00e9_rence'))}</span> ×${q} saisi sur ${_escD(f(b,'Title'))} mais <strong>absent du BL</strong> → sera ajouté en plus au prochain chargement : corrige ou supprime cette saisie.`);
+      else if(p!==q)alertes.push(`BL <strong>${_escD(bl)}</strong> : <span class="mono">${_escD(f(l,'R_x00e9_f_x00e9_rence'))}</span> saisi ×${q} sur ${_escD(f(b,'Title'))}, le BL dit ×${p} → le BL fait foi.`);
+    });
+  });
+  return{bls,inc,art:[...art.values()],alertes,err:man.err,root};
+}
+function rcBasculer(num,on){const b=_rc.bls.find(x=>x.numero===num);if(b)b.inclus=on;rcRendre();}
+function rcRendre(){
+  const host=document.getElementById('rc-res');if(!host||!_rc)return;
+  const c=rcCalcul();_rc.calc=c;
+  if(!c.bls.length&&!_rc.devis){host.innerHTML='';return;}
+  const tag=(t,coul)=>`<span class="ctag" style="background:${coul};color:#fff;font-size:10.5px">${t}</span>`;
+  const rowsBL=c.bls.map(b=>{
+    const pb=[];
+    if(!b.clientOk)pb.push(tag('autre client : '+(b.client||b.codeClient||'?'),'#b91c1c'));
+    if(b.autresBC.length&&!b.bcOk)pb.push(tag('rattaché à '+b.autresBC.join(', '),'#b91c1c'));
+    else if(!b.bcOk)pb.push(tag(_rc.racine+' non mentionné','#d97706'));
+    const hd=b.lignes.filter(l=>!(_rc.devis?.lignes||[]).some(x=>_rcRef(x.ref)===_rcRef(l.ref))&&_rc.devis);
+    if(hd.length)pb.push(tag(hd.length+' hors devis','#7c3aed'));
+    return`<tr style="${b.inclus?'':'opacity:.5'}"><td>${b.source==='PDF'?`<input type="checkbox" ${b.inclus?'checked':''} onchange="rcBasculer('${b.numero}',this.checked)">`:'✓'}</td>
+      <td class="mono"><strong>${_escD(b.numero)}</strong></td><td style="font-size:11.5px">${b.source==='PDF'?_escD(b.fichier):'saisie manuelle'}</td>
+      <td style="font-size:11.5px">${b.lignes.map(l=>`${_escD(l.ref)} ×${l.qte}`).join(', ')}</td><td>${pb.join(' ')||'<span style="color:var(--green);font-size:11.5px">OK</span>'}</td></tr>`;}).join('');
+  const arts=[...c.art.filter(a=>a.devis),...c.art.filter(a=>!a.devis&&a.total>0)]; // ordre du devis, hors devis à la fin
+  const rowsArt=arts.map(a=>{
+    const r=a.cmdFinal-a.total;
+    const etat=!a.devis?tag('hors devis','#7c3aed'):r<0?tag('surplus '+(-r),'#b91c1c'):r===0?tag('soldé','#15803d'):a.total?tag('reste '+r,'#d97706'):tag('rien livré','#b91c1c');
+    const act=a.ligne?`<span style="font-size:11px;color:var(--text-muted)">${parseFloat(f(a.ligne,'Quantit_x00e9_livr_x00e9_e'))||0} / ${parseFloat(f(a.ligne,'Quantit_x00e9_command_x00e9_e'))||0}</span>`:'<span style="font-size:11px;color:var(--blue)">nouvelle</span>';
+    return`<tr><td class="mono">${_escD(a.ref)}</td><td style="font-size:11.5px">${_escD(a.des)}</td><td style="text-align:right">${a.cmdFinal}</td>
+      <td style="text-align:right;color:var(--green);font-weight:700">${a.total}</td><td style="text-align:right;font-weight:700;color:${r>0?'var(--red)':'var(--green)'}">${r}</td>
+      <td>${etat}</td><td class="mono" style="font-size:11px">${_escD(a.histo)||'—'}</td><td>${act}</td></tr>`;}).join('');
+  const tot=arts.reduce((t,a)=>({c:t.c+a.cmdFinal,l:t.l+a.total}),{c:0,l:0});
+  host.innerHTML=`
+    ${c.err.length?`<div class="rc-al" style="background:#fef2f2;border:1px solid #fca5a5;border-radius:6px;padding:7px 10px;font-size:12px;margin-bottom:8px">❌ Lignes saisies illisibles : ${c.err.map(_escD).join(' | ')}</div>`:''}
+    ${c.bls.length?`<h3 style="font-size:13px;margin:4px 0 6px">🚚 BL (${c.inc.length} retenu${c.inc.length>1?'s':''} sur ${c.bls.length})</h3>
+    <div class="tc" style="margin-bottom:10px"><table style="min-width:0"><thead><tr><th></th><th>N° BL</th><th>Source</th><th>Articles</th><th>Contrôle</th></tr></thead><tbody>${rowsBL}</tbody></table></div>`:''}
+    ${c.alertes.length?`<div style="background:#fff7ed;border:1px solid #fdba74;border-radius:6px;padding:7px 10px;font-size:12px;line-height:1.6;margin-bottom:10px">⚠️ <strong>Saisies existantes sur les BC partiels</strong><br>${c.alertes.join('<br>')}</div>`:''}
+    <h3 style="font-size:13px;margin:4px 0 6px">📋 Tableau de contrôle — ${arts.length} articles · commandé ${tot.c} · livré ${tot.l} · reste ${tot.c-tot.l}</h3>
+    <div class="tc" style="max-height:46vh;overflow:auto"><table style="min-width:0"><thead><tr><th>Réf.</th><th>Désignation</th><th>Cmdé</th><th>Livré</th><th>Reste</th><th>État</th><th>Livré par BL</th><th>Suivi actuel</th></tr></thead><tbody>${rowsArt||'<tr class="empty-row"><td colspan="8">Dépose le devis et les BL</td></tr>'}</tbody></table></div>
+    <div style="font-size:11.5px;color:var(--text-muted);margin-top:6px">Hors devis : ligne ajoutée avec commandé = livré (soldée). Rien n'est écrit tant que tu n'as pas cliqué <strong>Valider</strong>.</div>`;
+}
+async function rcEnregistrer(){
+  if(!_rc)throw new Error('Rien à enregistrer.');
+  const c=rcCalcul();
+  if(!_rc.devis&&!_lignesDuBC(_rc.rootId).length)throw new Error('Dépose le devis : c’est lui qui donne les quantités commandées.');
+  if(c.err.length)throw new Error('Corrige les lignes saisies illisibles (format : N°BL référence quantité).');
+  const arts=c.art.filter(a=>a.devis||a.total>0);
+  if(!arts.length)throw new Error('Aucun article à enregistrer.');
+  const nNew=arts.filter(a=>!a.ligne).length,nMaj=arts.length-nNew;
+  const ok=await showConfirm('🧩 Enregistrer le suivi ?',
+    `<strong>${_escD(_rc.racine)}</strong> : ${nNew} ligne${nNew>1?'s':''} créée${nNew>1?'s':''}${nMaj?`, ${nMaj} mise${nMaj>1?'s':''} à jour`:''}, à partir de ${c.inc.length} BL.<br>Aucune session magasin n'est touchée.`,'✅ Enregistrer','submit');
+  if(!ok)throw new Error('Enregistrement annulé.');
+  const root=c.root;
+  let n=_lignesDuBC(_rc.rootId).reduce((m,l)=>Math.max(m,parseInt(f(l,'Title'))||0),0);
+  let ecrits=0;const echecs=[];
+  for(const a of arts){
+    const corps={Quantit_x00e9_command_x00e9_e:a.cmdFinal,Quantit_x00e9_livr_x00e9_e:a.total,BLSign_x00e9_:a.histo||''};
+    try{
+      if(a.ligne){await spPatch('sites/RseauxPlus','Lignes_BC',a.ligne.ID,corps);Object.assign(a.ligne,corps);}
+      else{n++;const b={Title:String(n),BCId:_rc.rootId,R_x00e9_f_x00e9_rence:a.ref,Produit_x002f_D_x00e9_signation:a.des||a.ref,Chantier:root?._ProjetTitle||'',...corps};
+        const cr=await spPost('sites/RseauxPlus','Lignes_BC',b);
+        // Ajoutée tout de suite aux données : un nouvel essai (après un échec) la met à jour au lieu de la doubler
+        a.ligne={...b,ID:cr?.Id??cr?.ID};(DATA.lignes=DATA.lignes||[]).push(a.ligne);}
+      ecrits++;
+    }catch(e){echecs.push(a.ref+' : '+e.message);console.warn('[reconstituer]',a.ref,e.message);}
+  }
+  if(echecs.length)throw new Error(`${ecrits} ligne(s) écrite(s), ${echecs.length} en échec : ${echecs.join(' ; ')} — relance Valider pour réessayer (les lignes créées ne seront pas doublées).`);
+  const host=document.getElementById('ral-dossier');
+  if(host){host.dataset.racine=_rc.racine;host.style.display='block';host.innerHTML='<div style="padding:14px;font-size:13px">⏳ Mise à jour du dossier…</div>';}
+  return `Suivi reconstitué : ${ecrits} ligne${ecrits>1?'s':''} sur ${_rc.racine}`;
 }
 
 let _ralLivrables=false;
@@ -12567,7 +12764,10 @@ async function openTraiterModal(id,numBC,client){
     if(blEffectif&&_rowsAll.some(r=>_qcVal(r)>0)&&!_rowsAll.some(r=>(parseFloat(_qlEl(r)?.value)||0)>0)){
       const _sx=findSessionByBL(blEffectif)||(!String(curBL||'').trim()?sessionPrepBC(currentItem):null);
       const _nbScan=_sx?(DATA.lignesScan||[]).filter(l=>String(lineSessionId(l))===String(_sx.ID)).length:0;
-      if(!_nbScan){
+      // BL déjà terminé (session close) ou ancien BL déjà sur le BC sans session magasin :
+      // rien ne part au magasin, donc pas de question « Livraison complète ? ».
+      const _blAncien=(_sx&&_estStatutFinal(_sx))||(!_sx&&String(curBL||'').trim()===String(blEffectif).trim());
+      if(!_nbScan&&!_blAncien){
         const nArt=_rowsAll.filter(r=>_qcVal(r)>0).length;
         const ok=await showConfirm('🚚 Livraison complète ?',
           `Aucune quantité n'est saisie dans la colonne <strong>Livré</strong>.<br><br>Les <strong>${nArt} article${nArt>1?'s':''}</strong> de ce BC sont-ils <strong>tous sur le BL ${_escD(blEffectif)}</strong>, en totalité ?<br><br>• <strong>Oui</strong> : tout part au magasin.<br>• <strong>Non</strong> (livraison partielle) : saisis dans Livré les quantités du BL Image — seuls ces articles partiront.`,
