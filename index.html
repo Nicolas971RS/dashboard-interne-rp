@@ -482,7 +482,7 @@
     <button class="tab" onclick="showTab('ral',this);renderRALTable()">🔀 Livraisons Partielles <span class="tab-badge a" id="badge-ral">0</span></button>
     <button class="tab" onclick="showTab('prepscan',this);renderPreparations()">📦 Livraison Magasin <span class="tab-badge a" id="badge-prepscan">0</span></button>
     <button class="tab" onclick="showTab('dbc',this)">🧾 Demandes BC <span class="tab-badge r" id="badge-dbc">0</span><span class="tab-badge a" id="badge-bli" style="display:none" title="BL non facturés dans Image sans BC reçu (inconnus du Dashboard ou BC demandé)">0</span></button>
-    <button class="tab" onclick="showTab('devis',this)">📄 Devis <span class="tab-badge a" id="badge-devis">0</span><span class="tab-badge r" id="badge-devis-auto" style="display:none" title="Devis créés automatiquement depuis un email — à compléter"></span><span class="tab-badge g" id="badge-bpa" style="display:none" title="Bons pour accord reçus — BC à créer"></span><span class="tab-badge r" id="badge-dvi" style="display:none" title="Devis de Fabrice faits dans Image mais absents de l'onglet Devis (export pro forma déposé)"></span></button>
+    <button class="tab" onclick="showTab('devis',this)">📄 Devis <span class="tab-badge a" id="badge-devis">0</span><span class="tab-badge r" id="badge-devis-auto" style="display:none" title="Devis créés automatiquement depuis un email — à compléter"></span><span class="tab-badge g" id="badge-bpa" style="display:none" title="Bons pour accord reçus — BC à créer"></span></button>
     <button class="tab" onclick="showTab('analytics',this);renderAnalytics()">📈 Analytics</button>
     <button class="tab" onclick="showTab('suivicli',this);renderSuivisClients()">📞 Suivis clients <span class="tab-badge r" id="badge-suivicli" style="display:none">0</span></button>
     <button class="tab" onclick="showTab('journal',this);loadJournal()">📜 Journal d'Audit</button>
@@ -1120,7 +1120,6 @@
           <button class="btn-refresh" onclick="loadAll()">🔄 Actualiser</button>
         </div>
       </div>
-      <div id="dvi-box"></div>
       <div id="devis-auto-alerte" style="display:none"></div>
       <div id="devis-dbc-alerte" style="display:none"></div>
       <div id="bpa-alerte" style="display:none"></div>
@@ -2010,7 +2009,7 @@ async function loadAll(){
     DATA={suivi,lignes,dbc,devis,clients:clientMap,chantiers:chantiers||[],catalogue:catalogue||[],sessionsScan:sessionsScan||[],lignesScan:lignesScan||[],annonces:annonces||[],regles:(DATA&&DATA.regles)||[],prevenances:(DATA&&DATA.prevenances)||[]};
     DATA.achats=await _achatsP;
     try{majBadgeStockImage();}catch(e){console.warn('[Stock Image] badge',e);}
-    Promise.resolve(bliCharger()).then(()=>dviCharger());   // BL en attente de facturation puis devis Image (exports Image) — sans bloquer le chargement
+    bliCharger();   // BL en attente de facturation (export Image) — sans bloquer le chargement
     depCharger();   // Règles de dépendance + clients à prévenir — sans bloquer le chargement
 
     // Synchronise automatiquement "Livré" (Lignes_BC) depuis le scan réel
@@ -2959,6 +2958,144 @@ async function majBlocBons(sessionId){
   box.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px"><span style="font-weight:700">✍️ ${estNumeroFC(f(s,'Numero_BL'))?'Bons d\'enlèvement signés':'Bons signés au magasin'}${items.length?' ('+items.length+')':''} · ${fam.length} ${estNumeroFC(f(s,'Numero_BL'))?'retrait':'livraison'}${fam.length>1?'s':''} sur ${estNumeroFC(f(s,'Numero_BL'))?'cette FC':'ce BL'}</span><button class="btn" style="height:26px;font-size:11px;background:#5b21b6;color:#fff;border-color:#5b21b6" onclick="openMailBonsSignes(${sessionId})">✉️ Préparer le mail</button></div>`
     +(items.length?lignes:'<div style="color:var(--text-muted)">Aucun bon signé au magasin pour ces livraisons.</div>')
     +`<div style="font-size:11px;color:var(--text-muted);margin-top:4px">${estNumeroFC(f(s,'Numero_BL'))?'Signés par la personne qui a retiré la marchandise (client ou chauffeur). Ils servent en cas de litige.':'Le BL signé au comptoir reste le document envoyé avec la facture. Ces bons servent en cas de litige.'}</div>`;
+}
+// ═══ BL SIGNÉ SUR SITE → DOCUWARE ═══
+// Docuware ne reconnaît que la mise en page du BL Image (n° BL, code client CC…, chantier CH…,
+// commande). Le bon « sur site » du Portail Scan a sa propre mise en page : refusé.
+// On reproduit donc ce que fait la tablette du comptoir : la signature du client (avec nom,
+// motif, date) est apposée sur le BL Image d'origine, inchangé, puis rangée dans
+// BL_Signés/RXP<n°>.pdf (écrase le bon du portail s'il y avait été copié).
+const _estBLOriginal=a=>/^BL_original_/i.test(a.FileName||'');
+const _estBLDocuware=a=>/^BL_docuware_/i.test(a.FileName||'');
+async function joindreBLOriginal(numero,file,sessionExistante){
+  let sess=sessionExistante||null;
+  for(const w of(sess?[]:[1500,2500,4000,6000,10000,15000,20000])){
+    await new Promise(r=>setTimeout(r,w));
+    sess=await refetchSessionByBL(numero);
+    if(sess)break;
+  }
+  if(!sess){toast(`⚠️ BL ${numero} : BL d'origine non joint (livraison pas encore créée). Le vendeur le déposera au moment de créer le BL Docuware.`,'ko');return false;}
+  try{await spAddAttachment('sites/BondeCommande','Sessions_Scan',sess.ID,`BL_original_${String(numero).replace(/[^\w-]/g,'')}.pdf`,await file.arrayBuffer());return true;}
+  catch(e){console.warn('[BL original]',e.message);return false;}
+}
+// Position d'un libellé dans la 1re page d'un PDF (pdf.js) : {x,y,w,h} en points PDF
+async function _posTexte(buf,re){
+  const pdfjsLib=await chargerPdfjs();
+  const pdf=await pdfjsLib.getDocument({data:new Uint8Array(buf.slice(0))}).promise;
+  const pg=await pdf.getPage(1);const vp=pg.getViewport({scale:1});
+  const tc=await pg.getTextContent();
+  const it=tc.items.filter(i=>re.test(i.str)).pop(); // le plus bas/dernier
+  return{pos:it?{x:it.transform[4],y:it.transform[5]}:null,w:vp.width,h:vp.height};
+}
+// Texte complet de la 1re page (pdf.js), pour relire Nom / Motif / Date du bon
+async function _lignesTexte(buf){
+  const pdfjsLib=await chargerPdfjs();
+  const pdf=await pdfjsLib.getDocument({data:new Uint8Array(buf.slice(0))}).promise;
+  const tc=await(await pdf.getPage(1)).getTextContent();
+  return tc.items.map(i=>String(i.str||'').trim()).filter(Boolean);
+}
+// Seuls l'image de la signature et 3 lignes de texte sont ajoutées au BL Image : rien
+// d'autre du bon n'entre dans le fichier (Docuware lit le texte du BL d'origine).
+async function _apposerSignature(bufOriginal,bufBon){
+  if(typeof PDFLib==='undefined')throw new Error('Bibliothèque PDF non chargée : recharge la page.');
+  const {PDFDocument,PDFName,PDFObjectCopier,pushGraphicsState,popGraphicsState,concatTransformationMatrix,drawObject,StandardFonts,rgb}=PDFLib;
+  const bon=await PDFDocument.load(bufBon);
+  const xo=bon.getPage(0).node.Resources()?.lookup(PDFName.of('XObject'));
+  let sig=null;
+  if(xo)for(const [,ref] of xo.entries()){
+    const st=bon.context.lookup(ref),d=st&&st.dict;if(!d)continue;
+    if(String(d.get(PDFName.of('Subtype')))!=='/Image')continue;
+    const w=d.lookup(PDFName.of('Width')).asNumber(),hh=d.lookup(PDFName.of('Height')).asNumber();
+    const sc=(d.has(PDFName.of('SMask'))?1e9:0)+w*hh; // la signature est le PNG transparent
+    if(!sig||sc>sig.sc)sig={ref,w,h:hh,sc};
+  }
+  if(!sig)throw new Error('signature introuvable dans le bon du portail');
+  const tx=await _lignesTexte(bufBon);
+  const val=re=>{const t=tx.find(x=>re.test(x));return t?t.replace(re,'').trim():'';};
+  const nom=val(/^Nom\s*:\s*/i),motif=val(/^Motif\s*:\s*/i)||'Réception sur site';
+  let date=val(/^Date\s*:\s*/i);const fuseau=tx.find(x=>/^\(UTC/.test(x));if(date&&fuseau)date+=' '+fuseau;
+  const so=await _posTexte(bufOriginal,/SIGNATURE\s*CLIENT/i);
+  const doc=await PDFDocument.load(bufOriginal);
+  const page=doc.getPage(0);const {width:W,height:H}=page.getSize();
+  const ox=so.pos?so.pos.x:W*0.28,oy=so.pos?so.pos.y:H*0.155;
+  const ref=doc.context.register(PDFObjectCopier.for(bon.context,doc.context).copy(bon.context.lookup(sig.ref)));
+  const nm=page.node.newXObject('SigClient',ref);
+  const k=Math.min(220/sig.w,80/sig.h),dw=sig.w*k,dh=sig.h*k;
+  page.pushOperators(pushGraphicsState(),concatTransformationMatrix(dw,0,0,dh,ox-4,oy+14),drawObject(nm),popGraphicsState());
+  const fnt=await doc.embedFont(StandardFonts.Helvetica);
+  const wa=t=>String(t).normalize('NFC').replace(/[^\x20-\x7E\u00A0-\u00FF]/g,'');
+  [['Nom: '+nom,oy+28],['Motif: '+motif,oy+21],['Date: '+date,oy+14]].forEach(([t,y])=>page.drawText(wa(t),{x:ox,y,size:5.5,font:fnt,color:rgb(0,0,0)}));
+  return await doc.save();
+}
+async function _deposerBLSignes(numero,bytes){
+  const nom='RXP'+String(numero).replace(/[^\w-]/g,'')+'.pdf';
+  let dernier='';
+  for(const bib of['Shared Documents','Documents partages','Documents partagés']){
+    const dossier=`/sites/RseauxPlus/${bib}/BL_Signés`;
+    const r=await fetch(`${C.spRoot}/sites/RseauxPlus/_api/web/GetFolderByServerRelativeUrl(@d)/Files/add(url='${nom}',overwrite=true)?@d='${encodeURIComponent(dossier)}'`,
+      {method:'POST',headers:{'Authorization':`Bearer ${getToken()}`,'Accept':'application/json;odata=nometadata'},body:bytes});
+    if(r.status===401){sessionStorage.clear();location.reload();throw new Error('401');}
+    if(r.ok)return nom;
+    dernier=`HTTP ${r.status} ${(await r.text().catch(()=>'')).replace(/<[^>]+>/g,' ').slice(0,140)}`;
+  }
+  throw new Error('dépôt dans BL_Signés refusé : '+dernier);
+}
+// Bouton du bloc « sur site » : file = BL Image choisi à la main (sinon BL_original joint à l'émission)
+async function creerBLDocuware(sessionId,file,btn){
+  const s=(DATA.sessionsScan||[]).find(x=>x.ID===sessionId);if(!s)return;
+  const numero=String(f(s,'Numero_BL')||'').trim();
+  const zone=document.getElementById('sp-dw-'+sessionId);
+  const dire=(t,c)=>{if(zone)zone.querySelector('.dw-msg').innerHTML=`<span style="color:${c||'inherit'}">${t}</span>`;};
+  if(btn)btn.disabled=true;
+  try{
+    dire('⏳ Préparation du BL signé…');
+    const pjs=await getAttachments('sites/BondeCommande','Sessions_Scan',sessionId)||[];
+    const bon=pjs.filter(a=>/^BL_signe_/i.test(a.FileName||'')).sort((a,b)=>String(b.FileName).localeCompare(String(a.FileName)))[0];
+    if(!bon)throw new Error('aucun bon signé sur site sur cette livraison');
+    let bufO;
+    if(file){
+      if(!/\.pdf$/i.test(file.name))throw new Error('il faut le PDF du BL sorti d’Image');
+      const t=await _posTexte(await file.arrayBuffer(),new RegExp('^\\s*'+numero+'\\s*$'));
+      if(!t.pos&&!(await _posTexte(await file.arrayBuffer(),new RegExp(numero))).pos)throw new Error(`ce PDF ne contient pas le n° ${numero} : est-ce le bon BL ?`);
+      bufO=await file.arrayBuffer();
+      try{if(!pjs.some(_estBLOriginal))await spAddAttachment('sites/BondeCommande','Sessions_Scan',sessionId,`BL_original_${numero.replace(/[^\w-]/g,'')}.pdf`,bufO.slice(0));}catch(e){}
+    }else{
+      const o=pjs.find(_estBLOriginal);
+      if(!o)throw new Error('dépose le PDF du BL sorti d’Image');
+      bufO=await lirePieceJointe('sites/BondeCommande','Sessions_Scan',sessionId,o);
+    }
+    const bufB=await lirePieceJointe('sites/BondeCommande','Sessions_Scan',sessionId,bon);
+    const bytes=await _apposerSignature(bufO,bufB);
+    const nom=await _deposerBLSignes(numero,bytes);
+    try{await spAddAttachment('sites/BondeCommande','Sessions_Scan',sessionId,`BL_docuware_${numero.replace(/[^\w-]/g,'')}.pdf`,bytes);}catch(e){console.warn('[BL docuware] trace',e.message);}
+    toast(`✅ BL ${numero} signé rangé dans BL_Signés (${nom}) pour Docuware`);
+    majBlocDocuware(sessionId);
+  }catch(e){dire('🔴 '+_escD(e.message),'#b91c1c');if(btn)btn.disabled=false;}
+}
+async function majBlocDocuware(sessionId){
+  const zone=document.getElementById('sp-dw-'+sessionId);if(!zone)return;
+  const s=(DATA.sessionsScan||[]).find(x=>x.ID===sessionId);
+  const numero=String(f(s,'Numero_BL')||'').trim();
+  let pjs=[];try{pjs=await getAttachments('sites/BondeCommande','Sessions_Scan',sessionId)||[];}catch(e){}
+  const bon=pjs.some(a=>/^BL_signe_/i.test(a.FileName||''));
+  if(!bon){zone.style.display='none';return;}
+  zone.style.display='block';
+  const fait=pjs.find(_estBLDocuware),orig=pjs.some(_estBLOriginal);
+  if(fait){
+    const k='dw_'+sessionId;window._bonsUrls=window._bonsUrls||{};window._bonsUrls[k]=C.spRoot+encodeURI(String(fait.ServerRelativeUrl||''));
+    zone.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><span>📄 <strong>BL ${_escD(numero)} signé pour Docuware</strong> : rangé dans BL_Signés (RXP${_escD(numero)}.pdf).</span>
+      <span style="display:flex;gap:6px"><button class="btn" style="height:26px;font-size:11px" onclick="window.open(window._bonsUrls['${k}'],'_blank')">👁 Voir</button>
+      <label class="btn" style="height:26px;font-size:11px;cursor:pointer">↻ Refaire<input type="file" accept=".pdf" style="display:none" onchange="creerBLDocuware(${sessionId},this.files[0],null)"></label></span></div><div class="dw-msg" style="font-size:11.5px"></div>`;
+    zone.style.cssText+=';background:#f0fdf4;border-color:#86efac;color:#14532d';
+    return;
+  }
+  zone.style.cssText+=';background:#fff7ed;border-color:#fdba74;color:#7c2d12';
+  zone.innerHTML=`<div style="font-weight:700;margin-bottom:4px">📄 BL signé pour Docuware : à créer</div>
+    <div style="font-size:12px;margin-bottom:6px">Docuware ne lit que le BL d'Image. La signature du client est apposée sur le BL d'origine, puis rangée dans BL_Signés.</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+      ${orig?`<button class="btn" style="height:28px;font-size:12px;background:#c2410c;color:#fff;border-color:#c2410c" onclick="creerBLDocuware(${sessionId},null,this)">📄 Créer le BL signé Docuware</button>`:''}
+      <label class="btn" style="height:28px;font-size:12px;cursor:pointer;${orig?'':'background:#c2410c;color:#fff;border-color:#c2410c'}">${orig?'ou déposer un autre PDF du BL':'📄 Déposer le PDF du BL '+_escD(numero)+' (Image)'}<input type="file" accept=".pdf" style="display:none" onchange="creerBLDocuware(${sessionId},this.files[0],null)"></label>
+    </div><div class="dw-msg" style="font-size:11.5px;margin-top:4px"></div>`;
 }
 // ═══ ✉️ PRÉPARER LE MAIL DES BONS SIGNÉS (litige / demande client) ═══
 // Crée un BROUILLON dans la boîte Outlook du vendeur connecté (Microsoft Graph,
@@ -4203,246 +4340,6 @@ function bliRender(){
 .bli-det{margin:0 16px 14px;font-size:12.5px}.bli-det summary{cursor:pointer;color:#455a64}.bli-det div{margin-top:6px;line-height:1.7;max-height:220px;overflow:auto}
 `;document.head.appendChild(s);})();
 
-// ═══ DEVIS IMAGE (export « Gestion des pro forma ») ═══
-// Fabrice envoie ses devis directement au client sans toujours mettre Nicolas en copie : ils n'arrivent
-// jamais dans l'onglet Devis. On dépose l'export pro forma d'Image (CSV ;) dans le dossier « Devis Image »,
-// à côté de « BL En attente Image ». Les dépôts s'additionnent (on exporte la page du jour) : un devis
-// déjà vu est mis à jour par le fichier le plus récent. Rapprochement par n° de devis Image :
-// Demandes_Devis (Devis_RS / N° devis), puis Suivi_BC.N° Devis, Demandes_BC.ID_Devis et BL en attente Image.
-// Image et les listes ne sont jamais écrits par le dépôt ; seul l'ajout d'un devis crée un élément Demandes_Devis.
-const DVI_JOURS=60;   // fichiers lus : déposés depuis moins de 60 jours
-const DVI_IGN='rp_dvi_ignores';
-// Seuls les devis de ces vendeurs (code Vd d'Image) sont suivis : les autres passent déjà par le Dashboard.
-// Le fichier déposé reste complet ; le filtre s'applique à la lecture (modifiable ici).
-const DVI_SEULS=['Fabrice'];
-const dviGarde=l=>l.filter(d=>DVI_SEULS.includes(d.vendeur));
-const DVI={devis:null,fic:[],ts:0,err:'',warn:[],charge:false,filtre:'all',vend:'all',ouvert:true,busy:false,depErr:'',dos:null};
-// Code vendeur Image (colonne Vd) — mêmes codes que sur les BL/FC
-const DVI_VD={'1':'Fabrice','01':'Fabrice','4':'Fred','04':'Fred','5':'Fritz','05':'Fritz','6':'Nicolas','06':'Nicolas'};
-const DVI_CAT={
-  inc: {ic:'🔴',t:'Absent du Dashboard',a:'Devis fait dans Image mais pas dans l’onglet Devis : l’ajouter (avec le PDF si possible) pour le suivre et relancer.',c:'#c62828',bg:'#ffebee'},
-  lie: {ic:'🔵',t:'Déjà en BC / BL — devis absent',a:'Le devis est déjà lié à un BC, une demande de BC ou un BL Image, mais n’est pas dans l’onglet Devis : l’ajouter pour garder la trace.',c:'#1565c0',bg:'#e3f2fd'},
-  ok:  {ic:'🟢',t:'Suivi dans l’onglet Devis',a:'Rien à faire : le devis est déjà suivi.',c:'#2e7d32',bg:'#e8f5e9'},
-  vide:{ic:'▫️',t:'Devis à 0 €',a:'Pro forma sans montant : non comptés.',c:'#78909c',bg:'#f5f7fa'},
-  ign: {ic:'🙈',t:'Ignorés',a:'Devis que tu as choisi de ne pas suivre (sur ce poste).',c:'#78909c',bg:'#f5f7fa'}
-};
-// DVI-PURE-DEBUT
-function dviLireCsv(txt){
-  const lignes=String(txt).split(/\r?\n/).filter(l=>l.trim());
-  const cut=l=>{const out=[];let cur='',q=false;for(let i=0;i<l.length;i++){const c=l[i];if(c==='"'){if(q&&l[i+1]==='"'){cur+='"';i++;}else q=!q;}else if(c===';'&&!q){out.push(cur);cur='';}else cur+=c;}out.push(cur);return out.map(x=>x.trim());};
-  if(!lignes.length)return {devis:[],err:'Fichier vide'};
-  const H=cut(lignes[0]).map(h=>bliNorm(h));
-  const pos=re=>H.findIndex(h=>re.test(h));
-  const P={num:pos(/^NUM/),cpt:pos(/^COMPTE$/),cli:pos(/^CLIENT$/),obj:pos(/^OBJET$/),pv:pos(/^PVTE$/),vd:pos(/^VD$/),et:pos(/^ET(AT)?$/),date:pos(/^DATE$/),ch:pos(/^CHANTIER$/),mt:pos(/^MONTANT$/)};
-  if(P.num<0||P.cli<0||P.date<0||P.mt<0)return {devis:[],err:'Colonnes Numéro / Client / Date / Montant introuvables : ce n’est pas l’export « Gestion des pro forma » d’Image.'};
-  const num=v=>{const x=parseFloat(String(v||'').replace(/\s/g,'').replace(',','.'));return isFinite(x)?x:0;};
-  // entités HTML d'Image (« &#127468 &#127477 » = drapeau GP) : lettres-drapeaux rendues en lettres
-  const ent=s=>String(s||'').replace(/&#(\d+);?( ?)/g,(m,d,sp)=>{const k=+d;if(k>=0x1F1E6&&k<=0x1F1FF)return String.fromCharCode(k-0x1F1E6+65);try{return String.fromCodePoint(k)+sp;}catch(e){return sp;}}).replace(/\s+/g,' ').trim();
-  const devis=[];
-  for(const l of lignes.slice(1)){
-    const c=cut(l);const n=String(c[P.num]||'').trim();if(!/^\d{5,8}$/.test(n))continue;
-    const d=String(c[P.date]||'').replace(/\D/g,'');const iso=d.length===8?`${d.slice(4)}-${d.slice(2,4)}-${d.slice(0,2)}`:'';
-    const vd=P.vd>=0?String(c[P.vd]||'').trim():'';
-    devis.push({num:n,compte:P.cpt>=0?c[P.cpt]||'':'',client:ent(c[P.cli]),objet:P.obj>=0?ent(c[P.obj]):'',pvte:P.pv>=0?c[P.pv]||'':'',vd,vendeur:DVI_VD[vd]||'',
-      etat:P.et>=0?String(c[P.et]||'').trim():'',date:iso,chantierCode:P.ch>=0?String(c[P.ch]||'').trim():'',montant:num(c[P.mt])});
-  }
-  return {devis,err:''};
-}
-// lots : [{ts, devis:[…]}] → un devis par n°, la ligne du fichier le plus récent l'emporte
-function dviFusion(lots){
-  const m=new Map();
-  for(const L of [...lots].sort((a,b)=>a.ts-b.ts))for(const d of L.devis)m.set(d.num,{...d,vuLe:L.ts});
-  return [...m.values()];
-}
-// ctx : {dash:Map(n°→{id,statut,vendeur,titre}), bc:Map(n°→[titres]), dbc:Map(n°→[titres]), bl:Map(n°→[n° BL]), ign:Set, auj:'AAAA-MM-JJ'}
-function dviClasser(devis,ctx){
-  const age=d=>d?Math.max(0,Math.round((Date.parse(ctx.auj+'T12:00:00Z')-Date.parse(d+'T12:00:00Z'))/864e5)):null;
-  return devis.map(d0=>{
-    const d={...d0,age:age(d0.date)};
-    d.dash=ctx.dash.get(d.num)||null;d.bcs=ctx.bc.get(d.num)||[];d.dbcs=ctx.dbc.get(d.num)||[];d.bls=ctx.bl.get(d.num)||[];
-    if(d.dash)d.cat='ok';
-    else if(ctx.ign.has(d.num))d.cat='ign';
-    else if(!(d.montant>0))d.cat='vide';
-    else if(d.bcs.length||d.dbcs.length||d.bls.length)d.cat='lie';
-    else d.cat='inc';
-    return d;
-  });
-}
-// DVI-PURE-FIN
-const _dviIgn=()=>{try{return new Set(JSON.parse(localStorage.getItem(DVI_IGN)||'[]'));}catch(e){return new Set();}};
-function dviIgnorer(n,oui){const s=_dviIgn();oui?s.add(n):s.delete(n);try{localStorage.setItem(DVI_IGN,JSON.stringify([...s]));}catch(e){}dviRender();}
-const dviNums=v=>String(v||'').split(/[^0-9]+/).filter(x=>/^\d{5,8}$/.test(x));
-function dviContexte(){
-  const dash=new Map(),bc=new Map(),dbc=new Map(),bl=new Map();
-  const add=(M,k,v)=>{(M.get(k)||M.set(k,[]).get(k)).push(v);};
-  for(const i of DATA.devis||[]){
-    const x={id:i.ID,statut:f(i,'Statut')||'',vendeur:f(i,'Vendeur_Assign_x00e9_')||'',titre:f(i,'Num_x00e9_ro_Devis','Numero_Devis')||'DEV-'+i.ID};
-    for(const n of new Set([...dviNums(f(i,'Devis_RS')),...dviNums(f(i,'Num_x00e9_ro_Devis','Numero_Devis')),...dviNums(f(i,'Title'))]))if(!dash.has(n))dash.set(n,x);
-  }
-  for(const s of DATA.suivi||[])for(const n of dviNums(f(s,'N_x00b0_Devis','Num_ro_Devis','NumeroDevis')))add(bc,n,f(s,'Title')||'BC-'+s.ID);
-  for(const d of DATA.dbc||[])for(const n of dviNums(f(d,'ID_Devis')))add(dbc,n,'DBC-'+d.ID);
-  for(const b of BLI.bls||[])if(b.devis)add(bl,b.devis,b.bl);
-  const z=n=>String(n).padStart(2,'0'),t=new Date();
-  return {dash,bc,dbc,bl,ign:_dviIgn(),auj:`${t.getFullYear()}-${z(t.getMonth()+1)}-${z(t.getDate())}`};
-}
-// Nom complet du client du Dashboard (Image tronque à 13 caractères : « AGENCE DES TR »)
-function dviNomClient(nom){
-  const n=bliNorm(nom);if(!n)return nom;
-  const noms=[...new Set([...Object.values(DATA.clients||{}),...(DATA.devis||[]).map(i=>f(i,'Client')||'')].filter(Boolean))];
-  const ex=noms.find(v=>bliNorm(v)===n);if(ex)return ex;
-  const p=noms.filter(v=>bliNorm(v).startsWith(n));
-  return p.length===1?p[0]:nom;
-}
-async function dviDossier(cree){
-  if(DVI.dos)return DVI.dos;
-  const A=DATA.achats||{};
-  let p;
-  if(A.dviDossier)p=bliChemin(A.dviDossier);
-  else p=(await bliDossier()).replace(/\/[^\/]+$/,'')+'/Devis Image';   // à côté de « BL En attente Image »
-  if(await bliExiste(p))return DVI.dos=p;
-  if(!cree)return null;
-  const parent=p.replace(/\/[^\/]+$/,''),nom=p.split('/').pop();
-  const r=await bliApi(parent,`/Folders/add(url=${bliQ(nom)})`,{method:'POST'});
-  if(!r.ok)throw new Error(`Création du dossier « ${nom} » refusée par SharePoint (HTTP ${r.status}) dans ${parent}. Crée-le à la main à côté de « BL En attente Image ».`);
-  return DVI.dos=p;
-}
-async function dviCharger(){
-  if(DVI.charge)return;DVI.charge=true;DVI.err='';DVI.warn=[];
-  try{
-    const D=await dviDossier(false);
-    if(!D){DVI.devis=null;DVI.fic=[];return;}
-    const r=await bliApi(D,'/Files?$select=Name,ServerRelativeUrl,TimeLastModified&$top=500');
-    if(r.status===401||r.status===403)throw new Error('Ton compte n’a pas accès au dossier « Devis Image ». Demande à Nicolas de te donner l’accès en lecture.');
-    if(!r.ok)throw new Error(`Lecture du dossier ${D} : HTTP ${r.status}`);
-    const lim=Date.now()-DVI_JOURS*864e5;
-    const F=((await r.json()).value||[]).filter(x=>/\.(csv|txt)$/i.test(x.Name)).map(x=>({nom:x.Name,url:x.ServerRelativeUrl,t:Date.parse(x.TimeLastModified)})).filter(x=>x.t>=lim).sort((a,b)=>b.t-a.t).slice(0,120);
-    if(!F.length){DVI.devis=null;DVI.fic=[];return;}
-    DVI.fic=F;DVI.ts=F[0].t;
-    const lots=await Promise.all(F.map(async x=>{
-      const rf=await fetch(`${C.spRoot}${await bliWeb(x.url)}/_api/web/GetFileByServerRelativeUrl(${bliQ(x.url)})/$value`,{headers:{'Authorization':`Bearer ${getToken()}`}});
-      if(!rf.ok){DVI.warn.push(`Lecture de ${x.nom} : HTTP ${rf.status}`);return {ts:x.t,devis:[]};}
-      const L=dviLireCsv(bliDecoder(await rf.arrayBuffer()));
-      if(L.err)DVI.warn.push(`${x.nom} : ${L.err}`);
-      return {ts:x.t,devis:dviGarde(L.devis)};
-    }));
-    DVI.devis=dviFusion(lots);
-  }catch(e){DVI.err=String(e.message||e);console.warn('[Devis Image]',e);}
-  finally{DVI.charge=false;dviRender();}
-}
-async function dviDeposer(files){
-  files=[...(files||[])].filter(x=>/\.(csv|txt)$/i.test(x.name));
-  if(!files.length){toast('Choisis le ou les fichiers CSV exportés d’Image (Gestion des pro forma)','err');return;}
-  let n=0;
-  for(const fl of files){const L=dviLireCsv(bliDecoder(await fl.arrayBuffer()));if(L.err){toast('🔴 '+fl.name+' : '+L.err,'err');return;}n+=dviGarde(L.devis).length;}
-  DVI.busy=true;DVI.depErr='';dviRender();
-  try{
-    const D=await dviDossier(true),z=x=>String(x).padStart(2,'0'),h=new Date();
-    const pre=`Devis_${h.getFullYear()}-${z(h.getMonth()+1)}-${z(h.getDate())}_${z(h.getHours())}h${z(h.getMinutes())}`;
-    for(let i=0;i<files.length;i++){
-      const r=await bliApi(D,`/Files/add(url=${bliQ(`${pre}_p${i+1}.csv`)},overwrite=true)`,{method:'POST',body:await files[i].arrayBuffer()});
-      if(!r.ok){const t=await r.text().catch(()=>'');throw new Error(`Dépôt refusé par SharePoint (HTTP ${r.status}) dans ${D}${r.status===403?' : droits insuffisants sur ce dossier':''}. ${t.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').slice(0,160)}`);}
-    }
-    toast(`✓ Export déposé : ${n} devis de ${DVI_SEULS.join(', ')}`,'ok');
-  }catch(e){toast('🔴 '+e.message,'err');DVI.depErr=e.message;}
-  finally{DVI.busy=false;await dviCharger();}
-}
-// Statut à donner au devis ajouté depuis Image
-function dviStatut(d){return d.bcs.length?'Converti en BC':(d.dbcs.length||d.bls.length)?'Accepté':'Devis envoyé';}
-function dviNote(d){
-  const z=n=>String(n).padStart(2,'0'),t=new Date(d.vuLe||Date.now());
-  const liens=[d.bcs.length?'BC '+d.bcs.join(', '):'',d.dbcs.length?d.dbcs.join(', '):'',d.bls.length?'BL Image '+d.bls.join(', '):''].filter(Boolean).join(' · ');
-  return `[IMAGE] Ajouté depuis l’export pro forma d’Image du ${z(t.getDate())}/${z(t.getMonth()+1)}/${t.getFullYear()} — ${bliEur(d.montant)} HT${d.objet?' — '+d.objet:''}${liens?' — '+liens:''}`;
-}
-// Un devis : formulaire « Ajouter devis » pré-rempli (pour joindre le PDF)
-function dviAjouter(n){
-  const d=(DVI.L||[]).find(x=>x.num===n);if(!d)return;
-  openAjoutDevisModal();
-  setTimeout(()=>{
-    const set=(id,v)=>{const e=document.getElementById(id);if(e&&v!=null&&v!==''){e.value=v;e.dispatchEvent(new Event('input',{bubbles:true}));}};
-    set('ad-devis-rs',d.num);set('ad-client',dviNomClient(d.client));set('ad-chantier',d.objet);set('ad-date-emission',d.date);
-    if(d.vendeur)set('ad-vendeur',d.vendeur);set('ad-notes',dviNote(d));
-    const dr=document.getElementById('ad-client-drop');if(dr)dr.style.display='none';
-  },150);
-}
-// Tous les devis absents d'un coup (sans PDF) — statut selon BC / BL déjà faits
-async function dviAjouterTous(btn){
-  const l=(DVI.L||[]).filter(d=>(d.cat==='inc'||d.cat==='lie')&&dviCorrespond(d));
-  if(!l.length)return;
-  if(!confirm(`Ajouter ${l.length} devis dans l’onglet Devis, sans PDF ?\n\nStatut : « Devis envoyé » (ou « Accepté » / « Converti en BC » s’ils sont déjà en BL ou en BC). Aucun mail n’est envoyé au client.\n\nPour joindre le PDF, utilise plutôt « ➕ Ajouter » ligne par ligne.`))return;
-  if(btn){btn.disabled=true;btn.textContent='⏳ Ajout…';}
-  let ok=0;
-  for(const d of l){
-    if(devisDuNumero(d.num))continue;
-    try{
-      const client=dviNomClient(d.client),body={Title:`DEVIS-${d.num}-${client}`.substring(0,255),Devis_RS:d.num,Client:client,Chantier:d.objet||null,
-        Vendeur_Assign_x00e9_:d.vendeur||'Fabrice',Statut:dviStatut(d),Notes_Internes:dviNote(d),Envoyer_Devis:'MANUEL'};
-      const c=await spPost('sites/BondeCommande','Demandes_Devis',body);const id=c?.ID??c?.Id;if(!id)throw new Error('devis non créé');
-      const p={Num_x00e9_ro_Devis:`DEV-${id}`};if(d.date)p.Date__x00c9_mission_Devis=d.date+'T12:00:00Z';
-      try{await spPatch('sites/BondeCommande','Demandes_Devis',id,p);}catch(e){console.warn('[Devis Image] patch',e);}
-      DATA.devis=[{ID:id,...body,...p},...(DATA.devis||[])];ok++;
-    }catch(e){toast(`🔴 Devis ${d.num} non ajouté : ${e.message}`,'err');}
-  }
-  toast(`📥 ${ok} devis Image ajouté${ok>1?'s':''}`,'ok');
-  try{renderDevisTable();}catch(e){dviRender();}
-}
-function dviCorrespond(d){
-  if(DVI.vend!=='all'&&(d.vendeur||'?')!==DVI.vend)return false;
-  const q=String(document.getElementById('search-devis')?.value||'').trim().split(/\s+/).map(m=>bliNorm(m).replace(/ /g,'')).filter(Boolean);
-  if(!q.length)return true;
-  const C=[d.num,d.client,d.objet,d.vendeur,d.compte,d.dash&&d.dash.titre].map(c=>bliNorm(c).replace(/ /g,''));
-  return q.every(m=>C.some(c=>c.includes(m)));
-}
-function dviFiltrer(cat){DVI.filtre=DVI.filtre===cat?'all':cat;dviRender();}
-function dviRender(){
-  const el=document.getElementById('dvi-box');if(!el)return;
-  const badge=document.getElementById('badge-dvi');
-  const z=n=>String(n).padStart(2,'0'),dt=t=>{const d=new Date(t);return `${z(d.getDate())}/${z(d.getMonth()+1)} à ${d.getHours()}h${z(d.getMinutes())}`;},jm=s=>s?s.slice(8,10)+'/'+s.slice(5,7):'';
-  const btn=`<label class="bli-dep ${DVI.busy?'dis':''}">${DVI.busy?'⏳ Dépôt…':'⬆ Déposer l’export Image'}<input type="file" accept=".csv,.txt" multiple style="display:none" ${DVI.busy?'disabled':''} onchange="dviDeposer(this.files);this.value=''"></label>`;
-  const titre=`📑 Devis Image de ${DVI_SEULS.join(', ')} — contrôle`;
-  if(DVI.err){el.innerHTML=`<div class="bli"><div class="bli-hd"><b>${titre}</b>${btn}</div><div class="bli-msg k">🔴 ${bliEsc(DVI.err)}</div></div>`;if(badge)badge.style.display='none';return;}
-  const depErr=DVI.depErr?`<div class="bli-msg k" style="margin-bottom:12px">🔴 ${bliEsc(DVI.depErr)}</div>`:'';
-  if(!DVI.devis){el.innerHTML=`<div class="bli"><div class="bli-hd"><b>${titre}</b>${DVI.charge?'<span class="bli-mut">Chargement…</span>':'<span class="bli-mut">Aucun export déposé — Image › Gestion des pro forma › bouton Excel.</span>'}<span style="flex:1"></span>${btn}</div>${depErr}</div>`;if(badge)badge.style.display='none';return;}
-  const L0=dviClasser(DVI.devis,dviContexte());DVI.L=L0;
-  const L=L0.filter(dviCorrespond);
-  if(badge){const n=L0.filter(d=>d.cat==='inc').length;badge.textContent='📑 '+n;badge.style.display=n?'':'none';}
-  const h=(Date.now()-DVI.ts)/36e5,vieux=h>48?'k':h>24?'o':'';
-  const parCat=k=>L.filter(d=>d.cat===k);
-  const aFaire=L.filter(d=>d.cat==='inc'||d.cat==='lie');
-  const nums=L0.map(d=>+d.num).sort((a,b)=>a-b),dates=L0.map(d=>d.date).filter(Boolean).sort();
-  const vends=[...new Set(L0.map(d=>d.vendeur||'?'))].sort();
-  const kp=['inc','lie','ok','vide','ign'].map(k=>{const x=parCat(k),c=DVI_CAT[k];if(!x.length&&k!=='inc')return '';
-    return `<div class="bli-k ${DVI.filtre===k?'on':''}" style="border-left-color:${c.c}" onclick="dviFiltrer('${k}')" title="${bliEsc(c.a)} — clique pour filtrer"><div class="bli-kt">${c.ic} ${c.t}</div><div class="bli-kv">${x.length} devis</div><div class="bli-ks">${k==='vide'||k==='ign'?'non comptés':bliEur(x.reduce((s,d)=>s+d.montant,0))}</div></div>`;}).join('');
-  let R=L.filter(d=>DVI.filtre==='all'?(d.cat==='inc'||d.cat==='lie'):d.cat===DVI.filtre);
-  const ordre={inc:0,lie:1,ok:2,vide:3,ign:4};R.sort((a,b)=>ordre[a.cat]-ordre[b.cat]||(b.num.localeCompare(a.num)));
-  const ligne=d=>{const c=DVI_CAT[d.cat];
-    const liens=[...d.bcs.map(t=>`📦 ${bliEsc(t)}`),...d.dbcs.map(t=>`🧾 ${bliEsc(t)}`),...d.bls.map(t=>`🚚 BL ${t}`)].join('<br>');
-    const act=d.cat==='ok'?`<span class="bli-ref" title="Statut dans l’onglet Devis">📄 ${bliEsc(d.dash.titre)} · ${bliEsc(d.dash.statut||'—')}</span>`
-      :d.cat==='ign'?`<button class="bli-b" onclick="dviIgnorer('${d.num}',false)">↩ Suivre</button>`
-      :`<button class="bli-b" onclick="dviAjouter('${d.num}')" title="Ouvre « Ajouter devis » pré-rempli : joins le PDF du devis">➕ Ajouter</button> <button class="bli-b" style="color:#8a94a6" onclick="dviIgnorer('${d.num}',true)" title="Ne plus suivre ce devis (sur ce poste)">Ignorer</button>`;
-    return `<tr><td><span class="bli-tag" style="color:${c.c};background:${c.bg}" title="${bliEsc(c.a)}">${c.ic}</span></td><td class="mono"><b>${d.num}</b></td>
-      <td>${jm(d.date)}</td><td class="r">${d.age??''} j</td>
-      <td><b>${bliEsc(d.client)}</b><div class="bli-sub">${bliEsc(d.objet)}${d.chantierCode&&d.chantierCode!=='0'?' · ch. '+bliEsc(d.chantierCode):''}</div></td>
-      <td class="r"><b>${bliEur(d.montant)}</b></td><td>${d.vendeur?bliEsc(d.vendeur):`<span class="bli-mut">Vd ${bliEsc(d.vd||'?')}</span>`}</td>
-      <td class="mono" title="État Image">${bliEsc(d.etat)}</td><td style="font-size:12px">${liens||'<span class="bli-mut">—</span>'}</td><td style="white-space:nowrap">${act}</td></tr>`;};
-  el.innerHTML=`<div class="bli">
-    <div class="bli-hd" onclick="if(event.target.closest('label,select,button'))return;DVI.ouvert=!DVI.ouvert;dviRender()">
-      <b>${DVI.ouvert?'▼':'▶'} ${titre}</b>
-      <span class="bli-tot">${parCat('inc').length} absent${parCat('inc').length>1?'s':''} · ${bliEur(parCat('inc').reduce((s,d)=>s+d.montant,0))}</span>
-      <span class="bli-date ${vieux}" title="${DVI.fic.length} fichier(s) lus (dépôts des ${DVI_JOURS} derniers jours). Dernier : ${bliEsc(DVI.fic[0]?DVI.fic[0].nom:'')}">dernier dépôt ${dt(DVI.ts)}${vieux?' · à redéposer':''}</span>
-      <span style="flex:1"></span>${btn}</div>${depErr}
-    ${DVI.ouvert?`${DVI.warn.map(w=>`<div class="bli-msg o">⚠️ ${bliEsc(w)}</div>`).join('')}
-    <div class="bli-msg">Couverture : <b>${L0.length} devis</b>, n° ${nums[0]} → ${nums[nums.length-1]}, du ${jm(dates[0])} au ${jm(dates[dates.length-1])}. Image n’exporte que la page affichée : exporte chaque page voulue, les dépôts s’additionnent.</div>
-    <div class="bli-ks5">${kp}</div>
-    <div class="bli-bar"><span class="bli-mut">Seuls les devis de ${bliEsc(DVI_SEULS.join(', '))} (code Vd d’Image) sont suivis.</span>
-      ${DVI.filtre!=='all'?`<button class="bli-b" onclick="dviFiltrer('all')">✕ ${DVI_CAT[DVI.filtre].t}</button>`:''}
-      <span style="flex:1"></span>
-      ${aFaire.length&&(DVI.filtre==='all'||DVI.filtre==='inc'||DVI.filtre==='lie')?`<button class="bli-b" style="background:#2563eb;color:#fff;border-color:#2563eb" onclick="dviAjouterTous(this)" title="Ajoute tous les devis affichés à ajouter, sans PDF">📥 Tout ajouter (${aFaire.length})</button>`:''}</div>
-    ${DVI.filtre!=='all'?`<div class="bli-msg">${DVI_CAT[DVI.filtre].ic} ${DVI_CAT[DVI.filtre].a}</div>`:''}
-    <div class="bli-scroll"><table class="bli-t"><thead><tr><th></th><th>N° devis</th><th>Date</th><th class="r">Âge</th><th>Client · objet</th><th class="r">Montant HT</th><th>Vendeur</th><th>Et</th><th>BC / BL</th><th>Onglet Devis</th></tr></thead>
-    <tbody>${R.length?R.map(ligne).join(''):`<tr><td colspan="10" class="bli-mut" style="text-align:center;padding:14px">${DVI.filtre==='all'?'✅ Tous les devis Image sont dans l’onglet Devis':'Aucun devis'}</td></tr>`}</tbody></table></div>`:''}
-  </div>`;
-}
-
 // ═══ DATE DU STOCK IMAGE ═══
 // Stock_Image (catalogue) est mis à jour par le Portail Achats à chaque dépôt de l'export Image (Query n°19).
 // Le portail note la date dans Parametres_Achats, clé STOCK_IMAGE_DATE = « date ISO | utilisateur | fichier | nb d'articles ».
@@ -4499,7 +4396,7 @@ async function fetchAchatsArrivages(){
   ]);
   const p=par.find(x=>x.Title==='DELAI_PORT_ENTREPOT_J');
   const delai=p&&!isNaN(parseInt(p.Valeur))?parseInt(p.Valeur):ACH_DELAI_DEFAUT;
-  return {arr,lig:lig.filter(l=>l.Type_Ligne!=='Frais'&&l.N_Commande),cmd:(cmd||[]).filter(c=>c.Annulee!=='Oui'),da:da&&da.filter(d=>d.ID_BC_Client),lda:lda||[],lcmd:lcmd||[],delai,stock:lireStockImageDate(par),blDossier:((par||[]).find(x=>String(x.Title||'').trim()==='BL_ATTENTE_DOSSIER')||{}).Valeur||'',facDossier:((par||[]).find(x=>String(x.Title||'').trim()==='FACTURES_DOSSIER')||{}).Valeur||'',dviDossier:((par||[]).find(x=>String(x.Title||'').trim()==='DEVIS_IMAGE_DOSSIER')||{}).Valeur||'',ts:Date.now()};
+  return {arr,lig:lig.filter(l=>l.Type_Ligne!=='Frais'&&l.N_Commande),cmd:(cmd||[]).filter(c=>c.Annulee!=='Oui'),da:da&&da.filter(d=>d.ID_BC_Client),lda:lda||[],lcmd:lcmd||[],delai,stock:lireStockImageDate(par),blDossier:((par||[]).find(x=>String(x.Title||'').trim()==='BL_ATTENTE_DOSSIER')||{}).Valeur||'',facDossier:((par||[]).find(x=>String(x.Title||'').trim()==='FACTURES_DOSSIER')||{}).Valeur||'',ts:Date.now()};
 }
 // ═══ DEMANDES DE COMMANDE FOURNISSEUR (vendeur → Fabrice → achats) ═══
 // Le vendeur demande depuis le panneau d'un BC : la demande part « À valider » dans la liste
@@ -7295,7 +7192,6 @@ async function importerDevisDBCTous(btn){
   renderDevisDBCAlerte();
 }
 function renderDevisTable(){
-  try{dviRender();}catch(e){console.warn('[Devis Image]',e);}
   try{renderDevisAutoAlerte();}catch(e){console.warn('[devisAuto]',e);}
   try{renderDevisDBCAlerte();}catch(e){console.warn('[devisDBC]',e);}
   try{renderBPAAlerte();}catch(e){console.warn('[BPA]',e);}
@@ -7753,10 +7649,11 @@ async function rcLireDevis(file){
     const r=await lireDevisPDF(buf.slice(0),m=>{info.textContent='⏳ '+m;});
     const m=new Map();
     r.lignes.forEach(l=>{const k=_rcRef(l.brut);const x=m.get(k);if(x)x.qte+=l.qte;else m.set(k,{ref:String(l.brut).trim(),des:l.des,qte:l.qte});});
+    if(!m.size)throw new Error('aucun article de devis lu dans « '+file.name+' » : est-ce bien le PDF du devis (et pas un BL) ?');
     const num=(String(r.texte||'').match(/(?<!\d)(7\d{5})(?!\d)/)||[])[1]||'';
     _rc.devis={nom:file.name,num,lignes:[...m.values()]};
     info.innerHTML=`✅ ${m.size} articles lus${num?' — devis '+num:''}${r.methode==='ocr'?' (scan : vérifie les quantités)':''}`;
-  }catch(e){_rc.devis=null;info.textContent='❌ '+e.message;}
+  }catch(e){_rc.devis=null;info.textContent='❌ '+(e&&e.message||String(e)||'lecture impossible');}
   rcRendre();
 }
 async function rcLireBLs(files){
@@ -9080,7 +8977,10 @@ function openSessionPanel(id){
     :`<div style="border:1px solid ${_site?'#93c5fd':'var(--border)'};background:${_site?'#eff6ff':'#fff'};border-radius:var(--radius-sm);padding:8px 12px;margin-bottom:12px;font-size:12.5px;color:${_site?'#1e3a8a':'var(--text-muted)'};display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
       <span>🚚 Livraison sur site : <strong>${_site?'OUI — le client signera sur la tablette du magasinier':'non'}</strong></span>
       <button class="btn" data-label="1" style="height:26px;font-size:11.5px${_site?'':';color:#1e3a8a;border-color:#93c5fd'}" onclick="this.disabled=true;basculerSurSite(${id})">${_site?'Retirer':'🚚 Marquer « sur site »'}</button></div>`);
-  openPanel(iconBLFC(f(s,'Numero_BL'))+' '+(f(s,'Numero_BL')||'BL'),_bandeauInc+_blocSite+_blocBLS+_blocBons+_blocDBC+html);
+  // Sur site (BL, pas FC) : BL Image signé à ranger pour Docuware
+  const _blocDW=(_livCli&&_finS&&_site&&!estNumeroFC(_numS))?`<div id="sp-dw-${id}" style="display:none;border:1px solid var(--border);border-radius:var(--radius-sm);padding:9px 12px;margin-bottom:12px;font-size:12.5px"></div>`:'';
+  openPanel(iconBLFC(f(s,'Numero_BL'))+' '+(f(s,'Numero_BL')||'BL'),_bandeauInc+_blocSite+_blocDW+_blocBLS+_blocBons+_blocDBC+html);
+  if(_blocDW)majBlocDocuware(id);
   if(_avecBLS)majBlocBLSigne(id);
   if(_avecBons)majBlocBons(id);
 }
@@ -15171,6 +15071,7 @@ async function emettreBL(){
     }
     const _bls=(!surSite&&_emPdf&&_emPdf.fichier&&document.getElementById('em-pdf-signe')?.checked)?_emPdf.fichier:null;
     if(_bls)joindreBLSigneSession(numero,_bls,_prepE);
+    if(surSite&&_emPdf&&_emPdf.fichier&&/\.pdf$/i.test(_emPdf.fichier.name))joindreBLOriginal(numero,_emPdf.fichier,_prepE); // pour le BL Docuware
     let _sp='';
     try{_sp=await emLancerSplit(selBC,numero);}catch(e){toast('🔴 BC suffixé non créé : '+e.message,'ko');}
     if(_depRep&&_depMq.length)await depEnregistrer(_depMq,{source:'Nouveau BL',statut:_depRep.choix==='retenir'?'À prévenir':'Livré sans requis',motif:_depRep.motif,
@@ -15206,6 +15107,7 @@ async function emettreBL(){
   if(surSite)marquerSurSiteApresEmission(numero);
   const _blsFichier=(!isInv&&!surSite&&_emPdf&&_emPdf.fichier&&document.getElementById('em-pdf-signe')?.checked)?_emPdf.fichier:null;
   if(_blsFichier)joindreBLSigneSession(numero,_blsFichier);
+  if(!isInv&&surSite&&_emPdf&&_emPdf.fichier&&/\.pdf$/i.test(_emPdf.fichier.name))joindreBLOriginal(numero,_emPdf.fichier); // pour le BL Docuware
   let _split='';
   if(selBC){
     try{_split=await emLancerSplit(selBC,numero);}
