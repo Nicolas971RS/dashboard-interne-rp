@@ -1650,6 +1650,22 @@ async function chargerCatalogue(){
   return all;
 }
 
+// Lignes_BC : plus de 2000 lignes → tranches de 2000 sur ID (colonne indexée).
+// spFetch plafonnait à 2000 (pas de lien « page suivante ») : les lignes des BC
+// les plus récents disparaissaient du dashboard alors qu'elles existaient.
+async function chargerLignesBC(){
+  let all=[],lastId=0,guard=0;
+  while(guard<50){
+    const b=await spFetch('sites/RseauxPlus','Lignes_BC',
+      `$select=ID,Title,BCId,BC/Title,R_x00e9_f_x00e9_rence,Produit_x002f_D_x00e9_signation,Quantit_x00e9_command_x00e9_e,Quantit_x00e9_livr_x00e9_e,BLSign_x00e9_,Chantier,Unit_x00e9_&$expand=BC&$filter=ID gt ${lastId}&$orderby=ID asc&$top=2000`);
+    if(!b.length)break;
+    all=all.concat(b);lastId=b[b.length-1].ID;
+    if(b.length<2000)break;
+    guard++;
+  }
+  return all.sort((a,b)=>((a.BCId||0)-(b.BCId||0))||(a.ID-b.ID)); // même ordre qu'avant (BC puis ligne)
+}
+
 // ═══ FIELD HELPERS ═══
 // Dynamic scan — finds first key containing keyword (case-insensitive)
 function scanField(item, keyword) {
@@ -1948,8 +1964,7 @@ async function loadAll(){
       // Projet lookup titles — appel séparé compatible expand
       fetchProjetTitles(),
       // Lignes_BC
-      spFetch('sites/RseauxPlus','Lignes_BC',
-        '$select=ID,Title,BCId,BC/Title,R_x00e9_f_x00e9_rence,Produit_x002f_D_x00e9_signation,Quantit_x00e9_command_x00e9_e,Quantit_x00e9_livr_x00e9_e,BLSign_x00e9_,Chantier,Unit_x00e9_&$expand=BC&$orderby=BCId asc'),
+      chargerLignesBC(),
       // Demandes_BC
       spFetch('sites/BondeCommande','Demandes_BC',
         "$select=*&$orderby=Date_Enl_x00e8_vement asc&$top=500"),
@@ -7467,14 +7482,17 @@ function openReconstituerBC(racine){
   const d=dossierResume(racine);
   if(!d.root){toast('❌ BC d’origine '+racine+' introuvable','ko');return;}
   const root=d.root,lr=_lignesDuBC(root.ID);
-  _rc={racine:f(root,'Title')||racine,rootId:root.ID,devis:null,bls:[],manuel:''};
+  _rc={racine:f(root,'Title')||racine,rootId:root.ID,devis:null,bls:[],manuel:'',reset:false};
   openModal('🧩 Reconstituer le suivi — '+_rc.racine,`
     <div style="font-size:12.5px;color:var(--text-secondary);line-height:1.55;margin-bottom:10px">
       Pour un BC livré sans suivi : le <strong>devis</strong> donne le commandé, les <strong>BL</strong> donnent le livré.
       Tu contrôles le tableau, puis <strong>Valider</strong> écrit les lignes sur <strong>${_escD(_rc.racine)}</strong>
       (${_escD(getClient(root)||'')}). Aucune session magasin n'est créée ni modifiée.
-      ${lr.length?`<br>⚠️ Ce BC a déjà <strong>${lr.length} ligne${lr.length>1?'s':''}</strong> : elles seront mises à jour (même référence), pas dupliquées.`:''}
     </div>
+    ${lr.length?`<div style="background:#fff7ed;border:1px solid #fdba74;border-radius:6px;padding:8px 10px;font-size:12.5px;margin-bottom:10px">
+      ⚠️ Ce BC a déjà <strong>${lr.length} ligne${lr.length>1?'s':''}</strong>${lr.length>new Set(lr.map(l=>_rcRef(f(l,'R_x00e9_f_x00e9_rence'))))?.size?` dont des <strong>doublons</strong> (${new Set(lr.map(l=>_rcRef(f(l,'R_x00e9_f_x00e9_rence')))).size} références différentes)`:''}.<br>
+      <label style="display:flex;gap:8px;align-items:center;margin-top:6px;cursor:pointer;text-transform:none;letter-spacing:0;font-size:12.5px;color:var(--text-primary)"><input type="checkbox" id="rc-reset" onchange="_rc.reset=this.checked;rcRendre()" style="width:16px;height:16px">
+      <span><strong>Repartir de zéro</strong> : supprimer ces ${lr.length} lignes et les remplacer par le tableau ci-dessous. Sinon, elles sont mises à jour par référence.</span></label></div>`:''}
     <div class="fg"><label>1. Devis (PDF)${lr.length?' — facultatif : sans devis, le commandé actuel est gardé':''}</label>
       <input type="file" id="rc-devis" accept=".pdf" onchange="rcLireDevis(this.files[0])"><div id="rc-devis-info" style="font-size:12px;margin-top:4px"></div></div>
     <div class="fg"><label>2. BL (PDF, plusieurs à la fois)</label>
@@ -7536,7 +7554,7 @@ function _rcManuel(){
 function rcCalcul(){
   const root=(DATA.suivi||[]).find(i=>i.ID===_rc.rootId);
   const d=dossierResume(_rc.racine);
-  const lr=_lignesDuBC(_rc.rootId);
+  const lr=_rc.reset?[]:_lignesDuBC(_rc.rootId);
   const man=_rcManuel();
   const pdfNums=new Set(_rc.bls.map(b=>b.numero));
   const bls=[..._rc.bls,...man.bls.filter(b=>!pdfNums.has(b.numero))].sort((a,b)=>a.numero.localeCompare(b.numero));
@@ -7614,7 +7632,7 @@ function rcRendre(){
 async function rcEnregistrer(){
   if(!_rc)throw new Error('Rien à enregistrer.');
   const c=rcCalcul();
-  if(!_rc.devis&&!_lignesDuBC(_rc.rootId).length)throw new Error('Dépose le devis : c’est lui qui donne les quantités commandées.');
+  if(!_rc.devis&&(_rc.reset||!_lignesDuBC(_rc.rootId).length))throw new Error('Dépose le devis : c’est lui qui donne les quantités commandées.');
   if(c.err.length)throw new Error('Corrige les lignes saisies illisibles (format : N°BL référence quantité).');
   const arts=c.art.filter(a=>a.devis||a.total>0);
   if(!arts.length)throw new Error('Aucun article à enregistrer.');
@@ -7622,6 +7640,13 @@ async function rcEnregistrer(){
   // Session Microsoft trop ancienne : une écriture refusée (401) recharge la page et perd tout.
   if(tokenAgeMin()>=55)throw new Error('Ta session Microsoft a plus de 55 min : reconnecte-toi (bouton en haut de la fenêtre) puis refais la reconstitution, sinon l\'enregistrement sera perdu.');
   const root=c.root;
+  if(_rc.reset){
+    for(const l of _lignesDuBC(_rc.rootId)){
+      await spDelete('sites/RseauxPlus','Lignes_BC',l.ID);
+      DATA.lignes=DATA.lignes.filter(x=>x!==l);
+    }
+    _rc.reset=false;const cb=document.getElementById('rc-reset');if(cb){cb.checked=false;cb.disabled=true;}
+  }
   let n=_lignesDuBC(_rc.rootId).reduce((m,l)=>Math.max(m,parseInt(f(l,'Title'))||0),0);
   let ecrits=0;const echecs=[];
   for(const a of arts){
@@ -7635,6 +7660,12 @@ async function rcEnregistrer(){
       ecrits++;
     }catch(e){echecs.push(a.ref+' : '+e.message);console.warn('[reconstituer]',a.ref,e.message);}
   }
+  // Contrôle direct dans SharePoint : combien de lignes porte réellement le BC ?
+  let verif='?';
+  try{verif=(await spFetch('sites/RseauxPlus','Lignes_BC',`$select=ID&$filter=BCId eq ${_rc.rootId}&$top=500`)).length;}catch(e){verif='erreur de lecture : '+e.message;}
+  console.log('[reconstituer]',{rootId:_rc.rootId,ecrits,echecs,verif});
+  await showConfirm(echecs.length||!verif?'⚠️ Reconstitution incomplète':'✅ Reconstitution enregistrée',
+    `BC <strong>${_escD(_rc.racine)}</strong> (ID ${_rc.rootId})<br>Lignes écrites : <strong>${ecrits}</strong> · en échec : <strong>${echecs.length}</strong><br>Lignes présentes dans SharePoint sur ce BC : <strong>${_escD(verif)}</strong>${echecs.length?'<br><br>'+echecs.map(_escD).join('<br>'):''}`,'OK','submit','Fermer');
   if(echecs.length)throw new Error(`${ecrits} ligne(s) écrite(s), ${echecs.length} en échec : ${echecs.join(' ; ')} — relance Valider pour réessayer (les lignes créées ne seront pas doublées).`);
   const host=document.getElementById('ral-dossier');
   if(host){host.dataset.racine=_rc.racine;host.style.display='block';host.innerHTML='<div style="padding:14px;font-size:13px">⏳ Mise à jour du dossier…</div>';}
