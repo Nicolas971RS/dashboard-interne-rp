@@ -7618,10 +7618,9 @@ async function rcEnregistrer(){
   if(c.err.length)throw new Error('Corrige les lignes saisies illisibles (format : N°BL référence quantité).');
   const arts=c.art.filter(a=>a.devis||a.total>0);
   if(!arts.length)throw new Error('Aucun article à enregistrer.');
-  const nNew=arts.filter(a=>!a.ligne).length,nMaj=arts.length-nNew;
-  const ok=await showConfirm('🧩 Enregistrer le suivi ?',
-    `<strong>${_escD(_rc.racine)}</strong> : ${nNew} ligne${nNew>1?'s':''} créée${nNew>1?'s':''}${nMaj?`, ${nMaj} mise${nMaj>1?'s':''} à jour`:''}, à partir de ${c.inc.length} BL.<br>Aucune session magasin n'est touchée.`,'✅ Enregistrer','submit');
-  if(!ok)throw new Error('Enregistrement annulé.');
+  // Le tableau de contrôle tient lieu de confirmation : Valider = écrire.
+  // Session Microsoft trop ancienne : une écriture refusée (401) recharge la page et perd tout.
+  if(tokenAgeMin()>=55)throw new Error('Ta session Microsoft a plus de 55 min : reconnecte-toi (bouton en haut de la fenêtre) puis refais la reconstitution, sinon l\'enregistrement sera perdu.');
   const root=c.root;
   let n=_lignesDuBC(_rc.rootId).reduce((m,l)=>Math.max(m,parseInt(f(l,'Title'))||0),0);
   let ecrits=0;const echecs=[];
