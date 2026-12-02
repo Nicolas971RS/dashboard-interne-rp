@@ -2912,7 +2912,7 @@ function familleLivraison(s){
   const r=_racineSession(s).toLowerCase();
   return (DATA.sessionsScan||[]).filter(x=>_normTxt(f(x,'Type_Operation'))==='livraison client'&&_racineSession(x).toLowerCase()===r).sort((a,b)=>a.ID-b.ID);
 }
-const _BON_LIB={partielle:'Livraison partielle',solde:'Solde (dernière livraison)',ecart:'Clôture avec écart'};
+const _BON_LIB={partielle:'Livraison partielle',solde:'Solde (dernière livraison)',ecart:'Clôture avec écart',enlevement:'Enlèvement (FC)'};
 window._bonsUrls=window._bonsUrls||{};
 async function majBlocBons(sessionId){
   const box=document.getElementById('sp-bons-'+sessionId);
@@ -2935,14 +2935,14 @@ async function majBlocBons(sessionId){
     const quand=m?`${m[4]}/${m[3]}/${m[2]} à ${m[5]}h${m[6]}`:'';
     const k=sessionId+'_'+i;window._bonsUrls[k]=C.spRoot+encodeURI(String(it.a.ServerRelativeUrl||''));
     return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 0;border-top:1px solid var(--border-light)">
-      <span><strong>${i+1}.</strong> ${e(_BON_LIB[nat]||'Bon signé')} — BL <span class="mono">${e(f(it.s,'Numero_BL'))}</span>${quand?' · '+quand:''}</span>
+      <span><strong>${i+1}.</strong> ${e(_BON_LIB[nat]||'Bon signé')} — ${estNumeroFC(f(it.s,'Numero_BL'))?'FC':'BL'} <span class="mono">${e(f(it.s,'Numero_BL'))}</span>${quand?' · '+quand:''}</span>
       <button class="btn" style="height:26px;font-size:11px" onclick="window.open(window._bonsUrls['${k}'],'_blank')">👁 Voir / imprimer</button></div>`;
   }).join('');
   box.style.display='block';
   box.style.cssText+=';background:#f5f3ff;border-color:#c4b5fd;color:#3b0764';
-  box.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px"><span style="font-weight:700">✍️ Bons signés au magasin${items.length?' ('+items.length+')':''} · ${fam.length} livraison${fam.length>1?'s':''} sur ce BL</span><button class="btn" style="height:26px;font-size:11px;background:#5b21b6;color:#fff;border-color:#5b21b6" onclick="openMailBonsSignes(${sessionId})">✉️ Préparer le mail</button></div>`
+  box.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px"><span style="font-weight:700">✍️ ${estNumeroFC(f(s,'Numero_BL'))?'Bons d\'enlèvement signés':'Bons signés au magasin'}${items.length?' ('+items.length+')':''} · ${fam.length} ${estNumeroFC(f(s,'Numero_BL'))?'retrait':'livraison'}${fam.length>1?'s':''} sur ${estNumeroFC(f(s,'Numero_BL'))?'cette FC':'ce BL'}</span><button class="btn" style="height:26px;font-size:11px;background:#5b21b6;color:#fff;border-color:#5b21b6" onclick="openMailBonsSignes(${sessionId})">✉️ Préparer le mail</button></div>`
     +(items.length?lignes:'<div style="color:var(--text-muted)">Aucun bon signé au magasin pour ces livraisons.</div>')
-    +`<div style="font-size:11px;color:var(--text-muted);margin-top:4px">Le BL signé au comptoir reste le document envoyé avec la facture. Ces bons servent en cas de litige.</div>`;
+    +`<div style="font-size:11px;color:var(--text-muted);margin-top:4px">${estNumeroFC(f(s,'Numero_BL'))?'Signés par la personne qui a retiré la marchandise (client ou chauffeur). Ils servent en cas de litige.':'Le BL signé au comptoir reste le document envoyé avec la facture. Ces bons servent en cas de litige.'}</div>`;
 }
 // ═══ ✉️ PRÉPARER LE MAIL DES BONS SIGNÉS (litige / demande client) ═══
 // Crée un BROUILLON dans la boîte Outlook du vendeur connecté (Microsoft Graph,
@@ -3043,11 +3043,11 @@ async function openMailBonsSignes(sessionId){
     <div style="border:1px solid var(--border);border-radius:var(--radius-sm);padding:6px 10px;margin-bottom:10px">
       ${info.docs.map((d,i)=>`<label style="display:flex;gap:8px;align-items:center;padding:4px 0;font-size:12.5px;cursor:pointer;text-transform:none;letter-spacing:0;color:var(--text-primary)"><input type="checkbox" class="mb-doc" data-i="${i}" checked style="width:16px;height:16px"> 📎 ${e(d.lib)}</label>`).join('')}
     </div>
-    <div class="mf"><label>Objet</label><input id="mb-objet" value="${e('Réseaux Plus — Bons de livraison signés — BL '+info.racine+(client?' — '+client:''))}"></div>
+    <div class="mf"><label>Objet</label><input id="mb-objet" value="${e((estNumeroFC(info.racine)?'Réseaux Plus — Bon d\'enlèvement signé — Facture ':'Réseaux Plus — Bons de livraison signés — BL ')+info.racine+(client?' — '+client:''))}"></div>
     <div class="mf"><label>Message (modifiable ensuite dans Outlook)</label><textarea id="mb-corps" rows="9">${e(
 `Bonjour,
 
-Suite à votre demande, veuillez trouver ci-joint les documents de livraison signés concernant le BL n° ${info.racine}${client?' ('+client+')':''}.
+Suite à votre demande, veuillez trouver ci-joint ${estNumeroFC(info.racine)?'le(s) bon(s) d\'enlèvement signé(s) concernant la facture n° '+info.racine:'les documents de livraison signés concernant le BL n° '+info.racine}${client?' ('+client+')':''}.
 
 Ce BL a fait l'objet de ${info.fam.length} livraison${info.fam.length>1?'s':''}. Chaque bon précise les quantités remises ce jour-là, le reste éventuel, ainsi que le nom, la date et l'heure de la signature du réceptionnaire.
 
@@ -8600,7 +8600,9 @@ function openSessionPanel(id){
   // Dès la création du BL (livraison client) : on voit tout de suite si le BL signé est joint
   const _avecBLS=_normTxt(f(s,'Type_Operation'))==='livraison client'&&_numS&&!estNumeroFC(_numS)&&!_numS.startsWith('PREP-');
   const _blocBLS=_avecBLS?`<div id="sp-blsigne-${id}" style="border:1px solid var(--border);border-radius:var(--radius-sm);padding:9px 12px;margin-bottom:12px;font-size:12.5px;color:var(--text-muted)">✍️ BL signé : vérification…</div>`:'';
-  const _blocBons=_avecBLS?`<div id="sp-bons-${id}" style="display:none;border:1px solid var(--border);border-radius:var(--radius-sm);padding:9px 12px;margin-bottom:12px;font-size:12.5px"></div>`:'';
+  // Bons signés au magasin : BL ET FC (FC = bon d'enlèvement signé par le client ou son chauffeur)
+  const _avecBons=_normTxt(f(s,'Type_Operation'))==='livraison client'&&_numS&&!_numS.startsWith('PREP-');
+  const _blocBons=_avecBons?`<div id="sp-bons-${id}" style="display:none;border:1px solid var(--border);border-radius:var(--radius-sm);padding:9px 12px;margin-bottom:12px;font-size:12.5px"></div>`:'';
   // Livraison sur site : réglable tant que le magasin n'a pas terminé
   const _livCli=_normTxt(f(s,'Type_Operation'))==='livraison client'&&_numS&&!_numS.startsWith('PREP-');
   const _stS=_normTxt(f(s,'Statut')),_finS=_stS==='terminee'||_stS.includes('ecart')||_stS.includes('partiel');
@@ -8610,7 +8612,8 @@ function openSessionPanel(id){
       <span>🚚 Livraison sur site : <strong>${_site?'OUI — le client signera sur la tablette du magasinier':'non'}</strong></span>
       <button class="btn" data-label="1" style="height:26px;font-size:11.5px${_site?'':';color:#1e3a8a;border-color:#93c5fd'}" onclick="this.disabled=true;basculerSurSite(${id})">${_site?'Retirer':'🚚 Marquer « sur site »'}</button></div>`);
   openPanel(iconBLFC(f(s,'Numero_BL'))+' '+(f(s,'Numero_BL')||'BL'),_bandeauInc+_blocSite+_blocBLS+_blocBons+_blocDBC+html);
-  if(_avecBLS){majBlocBLSigne(id);majBlocBons(id);}
+  if(_avecBLS)majBlocBLSigne(id);
+  if(_avecBons)majBlocBons(id);
 }
 
 // ── Suppression d'une session créée par erreur ──
