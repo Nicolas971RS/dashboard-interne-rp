@@ -1894,7 +1894,7 @@ async function syncLivraisonVersRacine(){
 // Deux types : « Info » (texte libre) et « Mise de côté » (article + qté + client).
 // Écrites depuis le dashboard ou depuis le portail Scan (Source = Magasin).
 // Une annonce dont Expire_Le est passé n'est plus affichée (elle reste dans la liste).
-const ANN_COLS=[['Source','Text'],['Type_Annonce','Text'],['Article','Text'],['Designation','Text'],['Qte','Number'],['Client_Reserve','Text'],['Demande_Par','Text'],['Expire_Le','DateTime']];
+const ANN_COLS=[['Source','Text'],['Type_Annonce','Text'],['Article','Text'],['Designation','Text'],['Qte','Number'],['Client_Reserve','Text'],['Demande_Par','Text'],['Expire_Le','DateTime'],['Destinataires','Text']];
 const _annEsc=v=>String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
 const _annJour=(d=new Date())=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 const _annDans=n=>{const d=new Date();d.setDate(d.getDate()+n);return _annJour(d);};
@@ -1936,7 +1936,8 @@ function renderAnnonces(){
   const pied=a=>{
     const src=f(a,'Source')==='Magasin'?'<span style="background:#0e2d57;color:#fff;border-radius:4px;padding:1px 6px;font-size:10px;font-weight:700;margin-right:4px">🏬 MAGASIN</span>':'';
     const exp=f(a,'Expire_Le')?` · affiché jusqu'au ${_annDate(f(a,'Expire_Le'))}`:'';
-    return `<div style="font-size:11px;opacity:.85;margin-top:3px">${src}— ${_annEsc(f(a,'Auteur')||'—')}, ${fmtDate(f(a,'Created'))}${exp}</div>`;
+    const mag=f(a,'Expire_Le')&&(annEstCote(a)||f(a,'Destinataires')==='Tous'||f(a,'Source')==='Magasin')?' · 📱 visible au magasin':'';
+    return `<div style="font-size:11px;opacity:.85;margin-top:3px">${src}— ${_annEsc(f(a,'Auteur')||'—')}, ${fmtDate(f(a,'Created'))}${exp}${mag}</div>`;
   };
   const btns=(a,col,cote)=>`<button onclick="modifierAnnonce(${a.ID})" title="Modifier" style="background:none;border:none;color:${col};cursor:pointer;font-size:13px;padding:2px 4px;flex-shrink:0">✏️</button>
       <button onclick="retirerAnnonce(${a.ID})" title="${cote?'Libérer : l\'article n\'est plus réservé':'Retirer cette annonce'}" style="background:none;border:${cote?'1px solid '+col:'none'};border-radius:6px;color:${col};cursor:pointer;font-size:${cote?'11.5px':'14px'};font-weight:700;padding:2px 6px;flex-shrink:0">${cote?'✓ Libérer':'✕'}</button>`;
@@ -1988,6 +1989,8 @@ function annFenetre(a){
       </div>
       <label style="${lab}" id="ann-msg-lab">Message</label><textarea id="ann-msg" rows="3" style="${inp};height:auto;padding:8px 10px">${_annEsc(noteInit)}</textarea>
       <label style="${lab}">Afficher jusqu'au *</label><input id="ann-exp" type="date" style="${inp}" value="${exp}">
+      <label id="ann-mag-lab" style="display:flex;align-items:center;gap:8px;margin-top:12px;font-size:13px;font-weight:600;color:var(--navy);cursor:pointer"><input id="ann-mag" type="checkbox" ${!a||f(a,'Destinataires')==='Tous'||f(a,'Source')==='Magasin'?'checked':''}> 📱 Afficher aussi aux magasiniers (portail Scan)</label>
+      <div id="ann-mag-cote" style="margin-top:12px;font-size:12px;color:var(--text-muted)">📱 Une mise de côté s'affiche toujours aussi au magasin.</div>
       <div id="ann-err" style="color:#b91c1c;font-size:12px;margin-top:8px;min-height:14px"></div>
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px">
         <button type="button" class="btn" data-act="annuler">Annuler</button><button type="button" class="btn navy" data-act="ok">${a?'Enregistrer':'Publier'}</button>
@@ -1995,7 +1998,7 @@ function annFenetre(a){
     document.body.appendChild(ov);
     const $=id=>ov.querySelector('#'+id);
     let type=cote0?'cote':'info';
-    const majT=()=>{$('ann-cote').style.display=type==='cote'?'block':'none';$('ann-msg-lab').textContent=type==='cote'?'Précision (facultatif)':'Message *';
+    const majT=()=>{$('ann-cote').style.display=type==='cote'?'block':'none';$('ann-mag-lab').style.display=type==='cote'?'none':'flex';$('ann-mag-cote').style.display=type==='cote'?'block':'none';$('ann-msg-lab').textContent=type==='cote'?'Précision (facultatif)':'Message *';
       ov.querySelectorAll('[data-t]').forEach(b=>{const on=b.dataset.t===type;b.style.background=on?'var(--navy)':'';b.style.color=on?'#fff':'';});};
     ov.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{type=b.dataset.t;majT();});
     const majDes=()=>{const R=$('ann-ref').value.trim().toUpperCase();const c=(DATA.catalogue||[]).find(x=>String(x.Title||'').trim().toUpperCase()===R);
@@ -2012,12 +2015,12 @@ function annFenetre(a){
       const err=m=>{$('ann-err').textContent=m;};
       const note=$('ann-msg').value.trim(),exp=$('ann-exp').value;
       if(!exp)return err('Choisis jusqu\'à quand afficher l\'annonce.');
-      if(type==='info'){if(!note)return err('Écris le message.');return fermer({Type_Annonce:'Info',Message:note,Article:'',Designation:'',Qte:null,Client_Reserve:'',Demande_Par:'',Expire_Le:exp+'T12:00:00Z'});}
+      if(type==='info'){if(!note)return err('Écris le message.');return fermer({Type_Annonce:'Info',Message:note,Article:'',Designation:'',Qte:null,Client_Reserve:'',Demande_Par:'',Expire_Le:exp+'T12:00:00Z',Destinataires:$('ann-mag').checked?'Tous':'Vendeurs'});}
       const ref=$('ann-ref').value.trim().toUpperCase(),q=parseFloat(String($('ann-q').value).replace(',','.')),cli=$('ann-cli').value.trim(),dem=$('ann-dem').value.trim();
       if(!ref)return err('Indique la référence.');if(!(q>0))return err('Indique la quantité.');if(!cli)return err('Indique le client.');
       const c=(DATA.catalogue||[]).find(x=>String(x.Title||'').trim().toUpperCase()===ref),des=c?(c.field_1||''):'';
       const msg=`MISE DE CÔTÉ — ${q} × ${ref}${des?' '+des:''} pour ${cli}${dem?` (demandé par ${dem})`:''} — ne pas vendre${note?'. '+note:''}`;
-      fermer({Type_Annonce:'Mise de côté',Message:msg,Article:ref,Designation:des,Qte:q,Client_Reserve:cli,Demande_Par:dem,Expire_Le:exp+'T12:00:00Z'});
+      fermer({Type_Annonce:'Mise de côté',Message:msg,Article:ref,Designation:des,Qte:q,Client_Reserve:cli,Demande_Par:dem,Expire_Le:exp+'T12:00:00Z',Destinataires:'Tous'});
     };
   });
 }
@@ -2025,7 +2028,7 @@ function annFenetre(a){
 function _annCorps(v){
   const base={Title:v.Message.slice(0,80),Message:v.Message};
   if(DATA.annColsManquantes&&DATA.annColsManquantes.length)return base;
-  return {...base,Type_Annonce:v.Type_Annonce,Article:v.Article,Designation:v.Designation,Qte:v.Qte,Client_Reserve:v.Client_Reserve,Demande_Par:v.Demande_Par,Expire_Le:v.Expire_Le};
+  return {...base,Type_Annonce:v.Type_Annonce,Article:v.Article,Designation:v.Designation,Qte:v.Qte,Client_Reserve:v.Client_Reserve,Demande_Par:v.Demande_Par,Expire_Le:v.Expire_Le,Destinataires:v.Destinataires};
 }
 async function ajouterAnnonce(){
   const v=await annFenetre(null);
