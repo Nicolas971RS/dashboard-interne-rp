@@ -4338,23 +4338,52 @@ async function dviCharger(){
 }
 // ── PDF des devis : dossier « Devis » de Logistique - Documents (clé facultative DEVIS_PDF_DOSSIER) ──
 const DVI_PDF_DEF=['/sites/RseauxPlus/logistique/Shared Documents/Devis','/sites/Logistique/Shared Documents/Devis','/sites/RseauxPlus/Logistique/Shared Documents/Devis'];
-async function dviPdfDossier(){
-  if(DVI.pdfDos)return DVI.pdfDos;
-  const A=DATA.achats||{};
-  if(A.dviPdfDossier){const p=bliChemin(A.dviPdfDossier);if(await bliExiste(p))return DVI.pdfDos=p;throw new Error(`Dossier des PDF de devis introuvable (clé DEVIS_PDF_DOSSIER : ${p}).`);}
-  const c=[];
+// Dossiers candidats, dans l'ordre : clé DEVIS_PDF_DOSSIER, « Devis » à la racine de la bibliothèque du dossier BL,
+// chemins Logistique par défaut. On garde le premier qui contient des PDF (sinon le premier trouvé, vide).
+async function dviPdfCandidats(){
+  const A=DATA.achats||{},c=[];
+  if(A.dviPdfDossier)c.push(bliChemin(A.dviPdfDossier));
   try{const m=(await bliDossier()).match(/^(.*?\/(?:Shared Documents|Documents partages|Documents partagés|Documents))(?:\/|$)/i);if(m)c.push(m[1]+'/Devis');}catch(e){}
-  for(const p of [...new Set([...c,...DVI_PDF_DEF])])if(await bliExiste(p))return DVI.pdfDos=p;
-  throw new Error('Dossier « Devis » (Logistique - Documents) introuvable : renseigne la clé DEVIS_PDF_DOSSIER dans Parametres_Achats (colle l’adresse du dossier).');
+  return [...new Set([...c,...DVI_PDF_DEF])];
+}
+async function dviListerPdf(D){
+  const r=await bliApi(D,'/Files?$select=Name,ServerRelativeUrl,TimeLastModified&$top=5000');
+  if(!r.ok)throw new Error(`Lecture du dossier ${D} : HTTP ${r.status}`);
+  return ((await r.json()).value||[]).filter(x=>/\.pdf$/i.test(x.Name)).map(x=>({nom:x.Name,url:x.ServerRelativeUrl,t:Date.parse(x.TimeLastModified)}));
 }
 async function dviChargerPdf(){
-  DVI.pdfErr='';
+  DVI.pdfErr='';DVI.pdfInfo=null;
   try{
-    const D=await dviPdfDossier();
-    const r=await bliApi(D,'/Files?$select=Name,ServerRelativeUrl,TimeLastModified&$top=5000');
-    if(!r.ok)throw new Error(`Lecture du dossier Devis : HTTP ${r.status}`);
-    DVI.pdf=dviIndexPdf(((await r.json()).value||[]).filter(x=>/\.pdf$/i.test(x.Name)).map(x=>({nom:x.Name,url:x.ServerRelativeUrl,t:Date.parse(x.TimeLastModified)})));
+    const essais=[];let pris=null;
+    for(const p of await dviPdfCandidats()){
+      if(!(await bliExiste(p))){essais.push(p+' (absent)');continue;}
+      let F;try{F=await dviListerPdf(p);}catch(e){essais.push(p+' ('+e.message+')');continue;}
+      essais.push(`${p} (${F.length} PDF)`);
+      if(!pris||(!pris.F.length&&F.length))pris={p,F};
+      if(F.length)break;
+    }
+    DVI.pdfEssais=essais;
+    if(!pris)throw new Error('Dossier « Devis » introuvable. Clique « 📂 Dossier PDF » et colle l’adresse du dossier Devis (Logistique - Documents).');
+    DVI.pdfDos=pris.p;DVI.pdfInfo={dos:pris.p,n:pris.F.length};
+    DVI.pdf=dviIndexPdf(pris.F);
   }catch(e){DVI.pdf=null;DVI.pdfErr=String(e.message||e);console.warn('[Devis Image] PDF',e);}
+}
+// Choix du dossier des PDF : adresse collée depuis SharePoint, vérifiée puis enregistrée dans Parametres_Achats (DEVIS_PDF_DOSSIER)
+async function dviChoisirPdfDossier(){
+  const v=prompt('Adresse du dossier « Devis » (Logistique - Documents) :\n\nOuvre le dossier dans SharePoint (navigateur), copie l’adresse de la page et colle-la ici.',DVI.pdfDos||'');
+  if(!v)return;
+  const p=bliChemin(v).replace(/^\/:[a-z]:\/[rs](?=\/)/i,'').replace(/\?.*$/,'');   // lien « Copier le lien » (/:f:/r/…) accepté
+  try{
+    if(!(await bliExiste(p)))throw new Error('dossier introuvable : '+p);
+    const F=await dviListerPdf(p);
+    if(!F.length&&!confirm(`Ce dossier ne contient aucun PDF :\n${p}\n\nL’enregistrer quand même ?`))return;
+    const ex=await spFetch('sites/BondeCommande','Parametres_Achats',"$select=ID,Title&$filter=Title eq 'DEVIS_PDF_DOSSIER'");
+    if(ex&&ex.length)await spPatch('sites/BondeCommande','Parametres_Achats',ex[0].ID,{Valeur:p});
+    else await spPost('sites/BondeCommande','Parametres_Achats',{Title:'DEVIS_PDF_DOSSIER',Valeur:p});
+    if(DATA.achats)DATA.achats.dviPdfDossier=p;
+    DVI.pdfDos=p;DVI.pdfErr='';DVI.pdfInfo={dos:p,n:F.length};DVI.pdf=dviIndexPdf(F);
+    toast(`📂 Dossier des PDF enregistré · ${F.length} PDF`,'ok');dviRender();
+  }catch(e){toast('🔴 '+e.message,'err');}
 }
 async function dviPdfFichier(x){
   const r=await fetch(`${C.spRoot}${await bliWeb(x.url)}/_api/web/GetFileByServerRelativeUrl(${bliQ(x.url)})/$value`,{headers:{'Authorization':`Bearer ${getToken()}`}});
@@ -4485,7 +4514,8 @@ function dviRender(){
       <span style="flex:1"></span>${btn}</div>${depErr}
     ${DVI.ouvert?`${DVI.warn.map(w=>`<div class="bli-msg o">⚠️ ${bliEsc(w)}</div>`).join('')}
     <div class="bli-msg">Couverture : <b>${L0.length} devis</b>, n° ${nums[0]} → ${nums[nums.length-1]}, du ${jm(dates[0])} au ${jm(dates[dates.length-1])}. Image n’exporte que la page affichée : exporte chaque page voulue, les dépôts s’additionnent.
-      ${DVI.pdf?` · PDF trouvés dans le dossier Devis : <b>${L0.filter(d=>d.pdf).length}/${L0.length}</b>`:''}</div>
+      ${DVI.pdf?` · PDF trouvés : <b>${L0.filter(d=>d.pdf).length}/${L0.length}</b> <span class="bli-mut" title="${bliEsc((DVI.pdfEssais||[]).join('\n'))}">(dossier lu : ${bliEsc(DVI.pdfInfo?DVI.pdfInfo.dos:'')} — ${DVI.pdfInfo?DVI.pdfInfo.n:0} PDF)</span>`:''}
+      <button class="bli-b" style="margin-left:6px" onclick="dviChoisirPdfDossier()" title="Indiquer le dossier où sont enregistrés les PDF des devis">📂 Dossier PDF</button></div>
     ${DVI.pdfErr?`<div class="bli-msg o">⚠️ PDF des devis : ${bliEsc(DVI.pdfErr)}</div>`:''}
     <div class="bli-ks5">${kp}</div>
     <div class="bli-bar"><span class="bli-mut">Seuls les devis de ${bliEsc(DVI_SEULS.join(', '))} (code Vd d’Image) sont suivis.</span>
