@@ -4454,26 +4454,36 @@ function dviAjouter(n){
   },150);
 }
 // Tous les devis absents d'un coup (sans PDF) — statut selon BC / BL déjà faits
+// Crée le devis dans Demandes_Devis, PDF du dossier Devis joint s'il existe (comme l'import des BC du Portail Achats)
+async function dviCreer(d){
+  if(devisDuNumero(d.num))return {ok:false,pj:false};
+  const client=dviNomClient(d.client),body={Title:`DEVIS-${d.num}-${client}`.substring(0,255),Devis_RS:d.num,Client:client,Chantier:d.objet||null,
+    Vendeur_Assign_x00e9_:d.vendeur||'Fabrice',Statut:dviStatut(d),Notes_Internes:dviNote(d),Envoyer_Devis:'MANUEL'};
+  const c=await spPost('sites/BondeCommande','Demandes_Devis',body);const id=c?.ID??c?.Id;if(!id)throw new Error('devis non créé');
+  const p={Num_x00e9_ro_Devis:`DEV-${id}`};if(d.date)p.Date__x00c9_mission_Devis=d.date+'T12:00:00Z';
+  try{await spPatch('sites/BondeCommande','Demandes_Devis',id,p);}catch(e){console.warn('[Devis Image] patch',e);}
+  let pj=false;
+  if(d.pdf){try{const fl=await dviPdfFichier(d.pdf);await spAddAttachment('sites/BondeCommande','Demandes_Devis',id,fl.name,await fl.arrayBuffer());pj=true;}catch(e){console.warn('[Devis Image] PDF',d.num,e);toast(`⚠️ Devis ${d.num} créé, PDF non joint : ${e.message}`,'err');}}
+  DATA.devis=[{ID:id,...body,...p,Attachments:pj},...(DATA.devis||[])];
+  return {ok:true,pj};
+}
+// Un clic sur une ligne : import direct, sans formulaire
+async function dviImporter(n,btn){
+  const d=(DVI.L||[]).find(x=>x.num===n);if(!d)return;
+  if(btn){btn.disabled=true;btn.textContent='⏳';}
+  try{const r=await dviCreer(d);if(r.ok)toast(`📥 Devis ${n} importé${r.pj?' avec son PDF':' sans PDF'}`,'ok');}
+  catch(e){toast(`🔴 Devis ${n} non importé : ${e.message}`,'err');}
+  try{renderDevisTable();}catch(e){dviRender();}
+}
+// Bouton principal : importe tous les devis absents qui ont leur PDF + joint le PDF aux devis déjà suivis qui n'en ont pas
+const dviATraiter=()=>{const L=(DVI.L||[]).filter(dviCorrespond);return {imp:L.filter(d=>(d.cat==='inc'||d.cat==='lie')&&d.pdf),jo:L.filter(d=>d.cat==='ok'&&d.pdf&&!d.dash.pj)};};
 async function dviAjouterTous(btn){
-  const l=(DVI.L||[]).filter(d=>(d.cat==='inc'||d.cat==='lie')&&dviCorrespond(d));
-  if(!l.length)return;
-  if(!confirm(`Ajouter ${l.length} devis dans l’onglet Devis ?\n\nPDF trouvé dans le dossier Devis : ${l.filter(d=>d.pdf).length} sur ${l.length} (joint automatiquement).\n\nStatut : « Devis envoyé » (ou « Accepté » / « Converti en BC » s’ils sont déjà en BL ou en BC). Aucun mail n’est envoyé au client.`))return;
-  if(btn){btn.disabled=true;btn.textContent='⏳ Ajout…';}
-  let ok=0,nPdf=0;
-  for(const d of l){
-    if(devisDuNumero(d.num))continue;
-    try{
-      const client=dviNomClient(d.client),body={Title:`DEVIS-${d.num}-${client}`.substring(0,255),Devis_RS:d.num,Client:client,Chantier:d.objet||null,
-        Vendeur_Assign_x00e9_:d.vendeur||'Fabrice',Statut:dviStatut(d),Notes_Internes:dviNote(d),Envoyer_Devis:'MANUEL'};
-      const c=await spPost('sites/BondeCommande','Demandes_Devis',body);const id=c?.ID??c?.Id;if(!id)throw new Error('devis non créé');
-      const p={Num_x00e9_ro_Devis:`DEV-${id}`};if(d.date)p.Date__x00c9_mission_Devis=d.date+'T12:00:00Z';
-      try{await spPatch('sites/BondeCommande','Demandes_Devis',id,p);}catch(e){console.warn('[Devis Image] patch',e);}
-      let pj=false;
-      if(d.pdf){try{const fl=await dviPdfFichier(d.pdf);await spAddAttachment('sites/BondeCommande','Demandes_Devis',id,fl.name,await fl.arrayBuffer());pj=true;nPdf++;}catch(e){console.warn('[Devis Image] PDF',d.num,e);}}
-      DATA.devis=[{ID:id,...body,...p,Attachments:pj},...(DATA.devis||[])];ok++;
-    }catch(e){toast(`🔴 Devis ${d.num} non ajouté : ${e.message}`,'err');}
-  }
-  toast(`📥 ${ok} devis Image ajouté${ok>1?'s':''} · ${nPdf} avec PDF`,'ok');
+  const {imp,jo}=dviATraiter();if(!imp.length&&!jo.length)return;
+  if(btn){btn.disabled=true;btn.textContent='⏳ Import…';}
+  let ok=0,nj=0;
+  for(const d of imp){try{if((await dviCreer(d)).ok)ok++;}catch(e){toast(`🔴 Devis ${d.num} non importé : ${e.message}`,'err');}}
+  for(const d of jo)if(await dviJoindre(d.num,true))nj++;
+  toast(`📥 ${ok} devis importé${ok>1?'s':''} avec PDF${nj?` · 📎 ${nj} PDF associé${nj>1?'s':''}`:''}`,'ok');
   try{renderDevisTable();}catch(e){dviRender();}
 }
 function dviCorrespond(d){
@@ -4509,7 +4519,9 @@ function dviRender(){
     const liens=[...d.bcs.map(t=>`📦 ${bliEsc(t)}`),...d.dbcs.map(t=>`🧾 ${bliEsc(t)}`),...d.bls.map(t=>`🚚 BL ${t}`)].join('<br>');
     const act=d.cat==='ok'?`<span class="bli-ref" title="Statut dans l’onglet Devis">📄 ${bliEsc(d.dash.titre)} · ${bliEsc(d.dash.statut||'—')}</span>${!d.dash.pj&&d.pdf?` <button class="bli-b" onclick="dviJoindre('${d.num}')" title="Joint ${bliEsc(d.pdf.nom)} au devis du Dashboard">📎 Joindre</button>`:''}`
       :d.cat==='ign'?`<button class="bli-b" onclick="dviIgnorer('${d.num}',false)">↩ Suivre</button>`
-      :`<button class="bli-b" onclick="dviAjouter('${d.num}')" title="Ouvre « Ajouter devis » pré-rempli : joins le PDF du devis">➕ Ajouter</button> <button class="bli-b" style="color:#8a94a6" onclick="dviIgnorer('${d.num}',true)" title="Ne plus suivre ce devis (sur ce poste)">Ignorer</button>`;
+      :(d.pdf?`<button class="bli-b" style="background:#2563eb;color:#fff;border-color:#2563eb" onclick="dviImporter('${d.num}',this)" title="Crée le devis dans l’onglet Devis avec ${bliEsc(d.pdf.nom)}">📥 Importer</button>`
+        :`<button class="bli-b" onclick="dviImporter('${d.num}',this)" title="Le PDF n’est pas (encore) dans le dossier Devis sur SharePoint. Importer quand même, sans PDF.">📥 Sans PDF</button>`)
+        +` <button class="bli-b" onclick="dviAjouter('${d.num}')" title="Ouvrir le formulaire « Ajouter devis » pré-rempli (contact, lignes…)">✏️</button> <button class="bli-b" style="color:#8a94a6" onclick="dviIgnorer('${d.num}',true)" title="Ne plus suivre ce devis (sur ce poste)">Ignorer</button>`;
     return `<tr><td><span class="bli-tag" style="color:${c.c};background:${c.bg}" title="${bliEsc(c.a)}">${c.ic}</span></td><td class="mono"><b>${d.num}</b></td>
       <td>${jm(d.date)}</td><td class="r">${d.age??''} j</td>
       <td><b>${bliEsc(d.client)}</b><div class="bli-sub">${bliEsc(d.objet)}${d.chantierCode&&d.chantierCode!=='0'?' · ch. '+bliEsc(d.chantierCode):''}</div></td>
@@ -4530,8 +4542,7 @@ function dviRender(){
     <div class="bli-bar"><span class="bli-mut">Seuls les devis de ${bliEsc(DVI_SEULS.join(', '))} (code Vd d’Image) sont suivis.</span>
       ${DVI.filtre!=='all'?`<button class="bli-b" onclick="dviFiltrer('all')">✕ ${DVI_CAT[DVI.filtre].t}</button>`:''}
       <span style="flex:1"></span>
-      ${(()=>{const n=L0.filter(d=>d.cat==='ok'&&d.pdf&&!d.dash.pj).length;return n?`<button class="bli-b" onclick="dviJoindreTous(this)" title="Joint le PDF du dossier Devis aux devis déjà dans l’onglet Devis qui n’en ont pas">📎 Associer les PDF (${n})</button>`:'';})()}
-      ${aFaire.length&&(DVI.filtre==='all'||DVI.filtre==='inc'||DVI.filtre==='lie')?`<button class="bli-b" style="background:#2563eb;color:#fff;border-color:#2563eb" onclick="dviAjouterTous(this)" title="Ajoute tous les devis affichés à ajouter, avec le PDF du dossier Devis quand il existe">📥 Tout ajouter (${aFaire.length})</button>`:''}</div>
+      ${(()=>{const {imp,jo}=dviATraiter();const n=imp.length+jo.length;return n?`<button class="bli-b" style="background:#2563eb;color:#fff;border-color:#2563eb" onclick="dviAjouterTous(this)" title="Importe les devis absents dont le PDF est dans le dossier Devis, et joint le PDF aux devis déjà suivis qui n’en ont pas">📥 Importer les devis avec PDF (${n})</button>`:`<span class="bli-mut">${aFaire.length?aFaire.length+' devis attendent leur PDF dans le dossier Devis':''}</span>`;})()}</div>
     ${DVI.filtre!=='all'?`<div class="bli-msg">${DVI_CAT[DVI.filtre].ic} ${DVI_CAT[DVI.filtre].a}</div>`:''}
     <div class="bli-scroll"><table class="bli-t"><thead><tr><th></th><th>N° devis</th><th>Date</th><th class="r">Âge</th><th>Client · objet</th><th class="r">Montant HT</th><th>Vendeur</th><th>Et</th><th>PDF</th><th>BC / BL</th><th>Onglet Devis</th></tr></thead>
     <tbody>${R.length?R.map(ligne).join(''):`<tr><td colspan="11" class="bli-mut" style="text-align:center;padding:14px">${DVI.filtre==='all'?'✅ Tous les devis Image sont dans l’onglet Devis':'Aucun devis'}</td></tr>`}</tbody></table></div>`:''}
