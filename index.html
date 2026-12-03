@@ -4336,15 +4336,24 @@ async function dviCharger(){
   }catch(e){DVI.err=String(e.message||e);console.warn('[Devis Image]',e);}
   finally{DVI.charge=false;dviRender();}
 }
-// ── PDF des devis : dossier « Devis » de Logistique - Documents (clé facultative DEVIS_PDF_DOSSIER) ──
-const DVI_PDF_DEF=['/sites/RseauxPlus/logistique/Shared Documents/Devis','/sites/Logistique/Shared Documents/Devis','/sites/RseauxPlus/Logistique/Shared Documents/Devis'];
+// ── PDF des devis : dossier « Devis » de Logistique - Documents ──
+// Sur le poste de Nicolas : C:\Users\Nicolas\Réseaux Plus\Logistique - Documents\Devis (synchro OneDrive).
+// Même schéma que « commercial » (/sites/RseauxPlus/commercial) : sous-site logistique. Clé facultative DEVIS_PDF_DOSSIER.
+const DVI_PDF_DEF=['/sites/RseauxPlus/logistique/Shared Documents/Devis','/sites/RseauxPlus/Logistique/Shared Documents/Devis','/sites/Logistique/Shared Documents/Devis'];
+const DVI_PDF_WEBS=['/sites/RseauxPlus/logistique','/sites/Logistique'];
 // Dossiers candidats, dans l'ordre : clé DEVIS_PDF_DOSSIER, « Devis » à la racine de la bibliothèque du dossier BL,
 // chemins Logistique par défaut. On garde le premier qui contient des PDF (sinon le premier trouvé, vide).
 async function dviPdfCandidats(){
   const A=DATA.achats||{},c=[];
   if(A.dviPdfDossier)c.push(bliChemin(A.dviPdfDossier));
+  c.push(...DVI_PDF_DEF);
   try{const m=(await bliDossier()).match(/^(.*?\/(?:Shared Documents|Documents partages|Documents partagés|Documents))(?:\/|$)/i);if(m)c.push(m[1]+'/Devis');}catch(e){}
-  return [...new Set([...c,...DVI_PDF_DEF])];
+  // bibliothèques des sites Logistique (nom interne inconnu) : <racine>/Devis
+  for(const w of DVI_PDF_WEBS){
+    try{const r=await fetch(`${C.spRoot}${w}/_api/web/lists?$select=Hidden,RootFolder/ServerRelativeUrl&$expand=RootFolder&$filter=BaseTemplate eq 101`,{headers:bliH()});
+      if(r.ok)for(const l of ((await r.json()).value||[]))if(!l.Hidden&&l.RootFolder)c.push(l.RootFolder.ServerRelativeUrl.replace(/\/$/,'')+'/Devis');}catch(e){}
+  }
+  return [...new Set(c)];
 }
 async function dviListerPdf(D){
   const r=await bliApi(D,'/Files?$select=Name,ServerRelativeUrl,TimeLastModified&$top=5000');
