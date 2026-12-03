@@ -1894,7 +1894,7 @@ async function syncLivraisonVersRacine(){
 // Deux types : « Info » (texte libre) et « Mise de côté » (article + qté + client).
 // Écrites depuis le dashboard ou depuis le portail Scan (Source = Magasin).
 // Une annonce dont Expire_Le est passé n'est plus affichée (elle reste dans la liste).
-const ANN_COLS=[['Source','Text'],['Type_Annonce','Text'],['Article','Text'],['Designation','Text'],['Qte','Number'],['Client_Reserve','Text'],['Demande_Par','Text'],['Expire_Le','DateTime'],['Destinataires','Text']];
+const ANN_COLS=[['Source','Text'],['Type_Annonce','Text'],['Article','Text'],['Designation','Text'],['Qte','Number'],['Client_Reserve','Text'],['Demande_Par','Text'],['Expire_Le','DateTime'],['Destinataires','Text'],['BL_Lie','Text']];
 const _annEsc=v=>String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
 const _annJour=(d=new Date())=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 const _annDans=n=>{const d=new Date();d.setDate(d.getDate()+n);return _annJour(d);};
@@ -1911,6 +1911,7 @@ async function annVerifierColonnes(){
     const have=new Set(((await r.json()).value||[]).map(x=>x.InternalName));
     DATA.annColsManquantes=ANN_COLS.filter(([n])=>!have.has(n)).map(([n])=>n);
     renderAnnonces();
+    annAutoLiberer();
   }catch(e){console.warn('[Annonces] colonnes',e.message);}
 }
 async function annCreerColonnes(){
@@ -1949,6 +1950,7 @@ function renderAnnonces(){
       <div style="flex:1;font-size:13px;color:#7f1d1d;line-height:1.4">
         <strong>NE PAS VENDRE — ${_annEsc(q??'?')} × <span style="font-family:var(--font-mono)">${_annEsc(ref)}</span></strong> ${_annEsc(f(a,'Designation')||'')}
         · réservé pour <strong>${_annEsc(f(a,'Client_Reserve')||'?')}</strong>${f(a,'Demande_Par')?` (demandé par ${_annEsc(f(a,'Demande_Par'))})`:''}${stTxt}
+        ${(()=>{const bl=f(a,'BL_Lie'),lv=annLivre(a);return (bl||lv.qte)?`<div style="margin-top:2px">${bl?`🔗 BL ${_annEsc(bl)}`:'🔗 libération auto à la livraison au client'}${lv.qte?` · <strong>déjà livré ${lv.qte}/${_annEsc(q)}</strong> (BL ${_annEsc(lv.bls.join(', '))})`:''}</div>`:'';})()}
         ${(()=>{const m=String(f(a,'Message')||''),i=m.indexOf('ne pas vendre. ');return i>=0?`<div style="font-style:italic;margin-top:2px">${_annEsc(m.slice(i+15))}</div>`:'';})()}
         ${pied(a)}
       </div>${btns(a,'#b91c1c',true)}
@@ -1985,6 +1987,7 @@ function annFenetre(a){
         <datalist id="ann-dl"></datalist><div id="ann-des" style="font-size:12px;color:var(--text-muted);margin-top:3px"></div>
         <div style="display:flex;gap:10px"><div style="flex:1"><label style="${lab}">Quantité *</label><input id="ann-q" type="number" min="0" step="any" style="${inp}" value="${_annEsc(a?f(a,'Qte')??'':'')}"></div>
         <div style="flex:2"><label style="${lab}">Pour quel client *</label><input id="ann-cli" style="${inp}" value="${_annEsc(a?f(a,'Client_Reserve')||'':'')}"></div></div>
+        <label style="${lab}">BL lié (facultatif) — la note disparaît quand l'article est livré</label><select id="ann-bl" style="${inp}"></select>
         <label style="${lab}">Demandé par</label><input id="ann-dem" style="${inp}" value="${_annEsc(a?f(a,'Demande_Par')||'':(vendeurConnecte()||''))}">
       </div>
       <label style="${lab}" id="ann-msg-lab">Message</label><textarea id="ann-msg" rows="3" style="${inp};height:auto;padding:8px 10px">${_annEsc(noteInit)}</textarea>
@@ -2003,12 +2006,24 @@ function annFenetre(a){
     ov.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{type=b.dataset.t;majT();});
     const majDes=()=>{const R=$('ann-ref').value.trim().toUpperCase();const c=(DATA.catalogue||[]).find(x=>String(x.Title||'').trim().toUpperCase()===R);
       $('ann-des').textContent=!R?'':c?`${c.field_1||''}${_annStock(R)!=null?' · stock Image '+_annStock(R):''}`:'Référence inconnue du catalogue';};
+    const majBL=()=>{
+      const cli=$('ann-cli').value.trim(),R=$('ann-ref').value.trim().toUpperCase(),cur=$('ann-bl').value||(a?f(a,'BL_Lie')||'':'');
+      const sess=(DATA.sessionsScan||[]).filter(s=>/livraison/i.test(f(s,'Type_Operation')||'')&&cli&&annMemeClient(f(s,'Client'),cli)&&(_ANN_OUVERTS.includes(f(s,'Statut'))||f(s,'Numero_BL')===cur));
+      const contient=s=>(DATA.lignesScan||[]).some(l=>(l.Session_ScanId??(l.Session_Scan&&l.Session_Scan.Id))===s.ID&&String(l.Reference_Article||'').trim().toUpperCase()===R);
+      sess.sort((x,y)=>contient(y)-contient(x));
+      $('ann-bl').innerHTML=`<option value="">— Aucun : libérée à la 1re livraison de l'article à ce client —</option>`
+        +sess.map(s=>`<option value="${_annEsc(f(s,'Numero_BL'))}">${contient(s)?'✓ ':''}BL ${_annEsc(f(s,'Numero_BL'))} · ${_annEsc(f(s,'Statut'))} · ${_annEsc(f(s,'Client'))}${contient(s)?' — contient l\'article':''}</option>`).join('')
+        +(cur&&!sess.some(s=>f(s,'Numero_BL')===cur)?`<option value="${_annEsc(cur)}">BL ${_annEsc(cur)}</option>`:'');
+      $('ann-bl').value=cur;
+    };
+    $('ann-cli').addEventListener('change',majBL);$('ann-cli').addEventListener('blur',majBL);
+    $('ann-ref').addEventListener('change',majBL);
     $('ann-ref').addEventListener('input',()=>{
       const R=$('ann-ref').value.trim().toUpperCase();
       $('ann-dl').innerHTML=R.length<2?'':(DATA.catalogue||[]).filter(x=>String(x.Title||'').toUpperCase().startsWith(R)).slice(0,30).map(x=>`<option value="${_annEsc(x.Title)}">${_annEsc(x.field_1||'')}</option>`).join('');
       majDes();
     });
-    majDes();majT();
+    majDes();majT();majBL();
     const fermer=v=>{ov.remove();resolve(v);};
     ov.querySelector('[data-act="annuler"]').onclick=()=>fermer(null);
     ov.querySelector('[data-act="ok"]').onclick=()=>{
@@ -2020,15 +2035,56 @@ function annFenetre(a){
       if(!ref)return err('Indique la référence.');if(!(q>0))return err('Indique la quantité.');if(!cli)return err('Indique le client.');
       const c=(DATA.catalogue||[]).find(x=>String(x.Title||'').trim().toUpperCase()===ref),des=c?(c.field_1||''):'';
       const msg=`MISE DE CÔTÉ — ${q} × ${ref}${des?' '+des:''} pour ${cli}${dem?` (demandé par ${dem})`:''} — ne pas vendre${note?'. '+note:''}`;
-      fermer({Type_Annonce:'Mise de côté',Message:msg,Article:ref,Designation:des,Qte:q,Client_Reserve:cli,Demande_Par:dem,Expire_Le:exp+'T12:00:00Z',Destinataires:'Tous'});
+      fermer({Type_Annonce:'Mise de côté',Message:msg,Article:ref,Designation:des,Qte:q,Client_Reserve:cli,Demande_Par:dem,Expire_Le:exp+'T12:00:00Z',Destinataires:'Tous',BL_Lie:$('ann-bl').value||''});
     };
   });
 }
 // Si les colonnes n'existent pas encore, on n'envoie que Title/Message/Auteur (le texte contient tout)
 function _annCorps(v){
-  const base={Title:v.Message.slice(0,80),Message:v.Message};
-  if(DATA.annColsManquantes&&DATA.annColsManquantes.length)return base;
-  return {...base,Type_Annonce:v.Type_Annonce,Article:v.Article,Designation:v.Designation,Qte:v.Qte,Client_Reserve:v.Client_Reserve,Demande_Par:v.Demande_Par,Expire_Le:v.Expire_Le,Destinataires:v.Destinataires};
+  const manq=new Set(DATA.annColsManquantes||[]);
+  const corps={Title:v.Message.slice(0,80),Message:v.Message};
+  ['Type_Annonce','Article','Designation','Qte','Client_Reserve','Demande_Par','Expire_Le','Destinataires','BL_Lie'].forEach(k=>{if(!manq.has(k)&&v[k]!==undefined)corps[k]=v[k];});
+  return corps;
+}
+// ── Mise de côté ↔ livraison ──
+// Quantité déjà livrée pour une mise de côté : lignes scannées des sessions de livraison clôturées
+// — du BL lié (BL_Lie, avec ses suites 157654-A…) s'il y en a un,
+// — sinon de toute livraison au même client ; dans les deux cas, seulement les livraisons scannées après la mise de côté.
+const _ANN_OUVERTS=['BL Émis','En cours','Prête à livrer','Prêt à Livrer','En cours de traitement'];
+const _annNC=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
+function annMemeClient(a,b){const x=_annNC(a),y=_annNC(b);return !!x&&!!y&&(x===y||x.includes(y)||y.includes(x));}
+const _annRacine=n=>String(n||'').trim().toUpperCase().replace(/-[A-Z]+$/,'');
+function annSessionsDuBL(bl){const R=_annRacine(bl);return (DATA.sessionsScan||[]).filter(s=>R&&(_annRacine(f(s,'Numero_BL'))===R||_annRacine(f(s,'BL_Racine'))===R));}
+function annLivre(a){
+  const ref=String(f(a,'Article')||'').trim().toUpperCase().replace(/\s+/g,'');
+  const bl=f(a,'BL_Lie'),cree=String(f(a,'Created')||'');
+  const sess=(bl?annSessionsDuBL(bl):(DATA.sessionsScan||[]).filter(s=>annMemeClient(f(s,'Client'),f(a,'Client_Reserve'))))
+    .filter(s=>String(f(s,'Date_Scan')||f(s,'Created')||'')>=cree)
+    .filter(s=>/livraison/i.test(f(s,'Type_Operation')||'')&&!_ANN_OUVERTS.includes(f(s,'Statut')));
+  const ids=new Map(sess.map(s=>[s.ID,s]));
+  let qte=0;const bls=new Set();
+  (DATA.lignesScan||[]).forEach(l=>{
+    const sid=l.Session_ScanId??(l.Session_Scan&&l.Session_Scan.Id);
+    if(!ids.has(sid))return;
+    if(String(l.Reference_Article||'').trim().toUpperCase().replace(/\s+/g,'')!==ref)return;
+    const q=Number(l.Quantite_Scannee)||0;if(q<=0)return;
+    qte+=q;bls.add(f(ids.get(sid),'Numero_BL'));
+  });
+  return {qte,bls:[...bls]};
+}
+// Libère automatiquement les mises de côté entièrement livrées (date de fin = hier, trace gardée)
+async function annAutoLiberer(){
+  if((DATA.annColsManquantes||[]).includes('Expire_Le'))return;
+  const aLib=(DATA.annonces||[]).filter(a=>annEstCote(a)&&!annExpiree(a)&&Number(f(a,'Qte'))>0&&annLivre(a).qte>=Number(f(a,'Qte')));
+  for(const a of aLib){
+    const liv=annLivre(a),hier=_annDans(-1)+'T12:00:00Z';
+    try{
+      await spPatch('sites/BondeCommande','Annonces',a.ID,{Expire_Le:hier});
+      a.Expire_Le=hier;
+      toast(`✅ Mise de côté ${f(a,'Article')} pour ${f(a,'Client_Reserve')} libérée : livrée (BL ${liv.bls.join(', ')})`,'ok');
+    }catch(e){console.warn('[Annonces] libération auto',a.ID,e.message);}
+  }
+  if(aLib.length)renderAnnonces();
 }
 async function ajouterAnnonce(){
   const v=await annFenetre(null);
@@ -2036,7 +2092,7 @@ async function ajouterAnnonce(){
   try{
     const auteur=vendeurConnecte()||sessionStorage.getItem('user_name')||'—';
     const corps={..._annCorps(v),Auteur:auteur};
-    if(!(DATA.annColsManquantes&&DATA.annColsManquantes.length))corps.Source='Bureau';
+    if(!(DATA.annColsManquantes||[]).includes('Source'))corps.Source='Bureau';
     const created=await spPost('sites/BondeCommande','Annonces',corps);
     if(created){
       DATA.annonces=[{...corps,ID:created.ID??created.Id,Created:new Date().toISOString()},...(DATA.annonces||[])];
