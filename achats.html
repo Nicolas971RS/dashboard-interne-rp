@@ -1498,7 +1498,7 @@ async function arcEnregistrerLignes(c,r){
 }
 const ARC_PARSE={};
 function arcDepuisCommentaire(c){
-  const ln=String(c&&c.Commentaire||'').split('\n').find(x=>/^\[ARC\]/.test(x));if(!ln)return null;
+  const ln=String(c&&c.Commentaire||'').split('\n').find(x=>/^\[ARC\]/.test(x));if(!ln||/^\[ARC\] à recontrôler/.test(ln))return null;
   const k=c.ID+'|'+ln;if(ARC_PARSE[k])return ARC_PARSE[k];
   const res={ok:/^\[ARC\]\s*✓/.test(ln),par:{}};
   const corps=ln.replace(/^\[ARC\][^:]*:\s*/,'').split(/ · livraison annoncée/)[0];
@@ -5093,7 +5093,7 @@ async function cmdEnregistrer(r,path,existante,opt){
   if(verr.length)throw new Error(`BC ${r.num} non modifié : il fait partie du dossier ${verr.map(a=>a.N_Dossier||a.Title).join(', ')} (${verr[0].Statut.toLowerCase()}). Pour le corriger, Fabrice doit d’abord renvoyer le dossier.`);
   const anciennes=cmdLignes(id);const norm=x=>arcNorm(x||'');
   const reliq=!!(r.reliquat||opt.reliquat);
-  const prises=new Set();
+  const prises=new Set();let refModif=0;
   const trouver=l=>{const k1=norm(l.ref),k2=norm(l.ref2);
     return anciennes.find(o=>!prises.has(o.ID)&&k1&&k2&&norm(o.Title)===k1&&norm(o.Ref_2)===k2)
       ||anciennes.find(o=>!prises.has(o.ID)&&k2&&norm(o.Ref_2)===k2)
@@ -5104,6 +5104,8 @@ async function cmdEnregistrer(r,path,existante,opt){
     if(o){prises.add(o.ID);
       const b={Designation:_trunc(l.des||o.Designation||''),Unite:l.uni||o.Unite||null,Colis:l.colis??o.Colis??null,Ordre:k};
       if(l.ref2&&!o.Ref_2)b.Ref_2=_trunc(l.ref2);
+      // réf. fournisseur corrigée dans Image (ex. après l'ARC) : on la reprend, et l'ancien contrôle d'ARC de la ligne n'est plus valable
+      if(l.ref&&norm(l.ref)!==norm(o.Title)&&!(l.ref2&&norm(l.ref)===norm(l.ref2)&&o.Title)){b.Title=_trunc(l.ref);b.Ecart_ARC=null;b.Prix_ARC=null;b.Qte_ARC=null;refModif++;}
       if(l.prix!=null){b.Prix_Unitaire=l.prix;b.Remise=l.rem??null;}
       if(reliq){   // quantité imprimée = reste : on garde la quantité d'origine et on déduit le déjà livré
         const q=Math.max(n0(o.Quantite),n0(l.qte));const su=artSuivi(o);
@@ -5128,6 +5130,9 @@ async function cmdEnregistrer(r,path,existante,opt){
   if(dk(existante,'Date_Commande'))delete body.Date_Commande;
   if(reliq){delete body.Montant_HT;body.Commentaire=[`[Reliquat] Relu depuis le reliquat${r.reliquat?' n°'+r.reliquat:''} d’Image le ${fmtD(todayKey())} : déjà livré mis à jour.`,...String(existante.Commentaire||'').split('\n').filter(x=>!/^\[Reliquat\]/.test(x))].join('\n').trim();}
   body.Nb_Lignes=cmdLignes(id).length||r.lignes.length;
+  // réf. fournisseur modifiée : l'ancien résultat du contrôle d'ARC ne vaut plus, il faut le refaire
+  if(refModif&&/^\[ARC\]/m.test(String(body.Commentaire??existante.Commentaire??''))){
+    body.Commentaire=String(body.Commentaire??existante.Commentaire).split('\n').map(x=>/^\[ARC\]/.test(x)?`[ARC] à recontrôler : ${refModif} réf. fournisseur modifiée${refModif>1?'s':''} à la relecture du BC le ${fmtD(todayKey())} — clique « Contrôler l’ARC ».`:x).join('\n');}
   await spPatch('Commandes_Frs',id,body,existante);Object.assign(existante,body);
   return {id,fr};
 }
