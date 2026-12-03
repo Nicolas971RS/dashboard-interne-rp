@@ -1890,63 +1890,188 @@ async function syncLivraisonVersRacine(){
   if(ok)toast(`🔗 ${ok} ligne${ok>1?'s':''} du BC d'origine mise${ok>1?'s':''} à jour depuis un split livré`,'ok');
 }
 
-// ── Bandeau d'annonces partagé entre vendeurs (ex: "ne pas vendre X, réservé
-// pour tel client") — au-dessus d'Arrivées du jour, visible de tous. ──
+// ── Bandeau d'annonces partagé (liste Annonces, site BondeCommande) ──
+// Deux types : « Info » (texte libre) et « Mise de côté » (article + qté + client).
+// Écrites depuis le dashboard ou depuis le portail Scan (Source = Magasin).
+// Une annonce dont Expire_Le est passé n'est plus affichée (elle reste dans la liste).
+const ANN_COLS=[['Source','Text'],['Type_Annonce','Text'],['Article','Text'],['Designation','Text'],['Qte','Number'],['Client_Reserve','Text'],['Demande_Par','Text'],['Expire_Le','DateTime']];
+const _annEsc=v=>String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+const _annJour=(d=new Date())=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const _annDans=n=>{const d=new Date();d.setDate(d.getDate()+n);return _annJour(d);};
+const _annDate=v=>v?`${String(v).slice(8,10)}/${String(v).slice(5,7)}`:'';
+function annExpiree(a){const e=f(a,'Expire_Le');return !!e&&String(e).slice(0,10)<_annJour();}
+function annEstCote(a){return !!f(a,'Article');}
+// Mises de côté en cours pour une référence (utilisable ailleurs dans le dashboard)
+function annReserves(ref){const R=String(ref||'').trim().toUpperCase().replace(/\s+/g,'');return (DATA.annonces||[]).filter(a=>annEstCote(a)&&!annExpiree(a)&&String(f(a,'Article')).trim().toUpperCase().replace(/\s+/g,'')===R);}
+function _annStock(ref){const R=String(ref||'').trim().toUpperCase();const c=(DATA.catalogue||[]).find(x=>String(x.Title||'').trim().toUpperCase()===R);const v=c&&c.Stock_Image;return v===undefined||v===null||v===''?null:Number(v);}
+async function annVerifierColonnes(){
+  try{
+    const r=await fetch(`${C.spRoot}/sites/BondeCommande/_api/web/lists/getbytitle('Annonces')/fields?$select=InternalName&$filter=Hidden eq false`,{headers:{'Authorization':`Bearer ${getToken()}`,'Accept':'application/json;odata=nometadata'}});
+    if(!r.ok)return;
+    const have=new Set(((await r.json()).value||[]).map(x=>x.InternalName));
+    DATA.annColsManquantes=ANN_COLS.filter(([n])=>!have.has(n)).map(([n])=>n);
+    renderAnnonces();
+  }catch(e){console.warn('[Annonces] colonnes',e.message);}
+}
+async function annCreerColonnes(){
+  if(!await showConfirm('🛠 Mises de côté','Ajoute à la liste <strong>Annonces</strong> (site BondeCommande) les colonnes :<br>'+DATA.annColsManquantes.join(', '),'🛠 Ajouter','submit'))return;
+  const web=`${C.spRoot}/sites/BondeCommande/_api/web/lists/getbytitle('Annonces')`;
+  const HV={'Authorization':`Bearer ${getToken()}`,'Accept':'application/json;odata=verbose','Content-Type':'application/json;odata=verbose'};
+  const xml={Text:n=>`<Field Type="Text" DisplayName="${n}" Name="${n}" StaticName="${n}" MaxLength="255"/>`,Number:n=>`<Field Type="Number" DisplayName="${n}" Name="${n}" StaticName="${n}" Decimals="2"/>`,DateTime:n=>`<Field Type="DateTime" DisplayName="${n}" Name="${n}" StaticName="${n}" Format="DateOnly"/>`};
+  try{
+    for(const [n,t] of ANN_COLS){
+      if(!DATA.annColsManquantes.includes(n))continue;
+      const r=await fetch(`${web}/fields/CreateFieldAsXml`,{method:'POST',headers:HV,body:JSON.stringify({parameters:{__metadata:{type:'SP.XmlSchemaFieldCreationInformation'},SchemaXml:xml[t](n),Options:0}})});
+      if(!r.ok){const tx=await r.text().catch(()=>'');throw new Error(`Colonne ${n} : HTTP ${r.status} — ${tx.substring(0,160)}`);}
+    }
+    DATA.annColsManquantes=[];renderAnnonces();
+    toast('✅ Colonnes ajoutées — les mises de côté sont actives','ok');
+  }catch(e){toast('🔴 '+e.message,'ko');}
+}
 function renderAnnonces(){
   const host=document.getElementById('annonces-bandeau');
   if(!host)return;
-  const list=DATA.annonces||[];
-  const cartes=list.map(a=>{
-    const msg=(f(a,'Message')||'').replace(/</g,'&lt;');
-    const auteur=f(a,'Auteur')||'—';
-    const dateStr=fmtDate(f(a,'Created'));
-    return`<div style="display:flex;align-items:flex-start;gap:10px;background:#fff3e0;border:1.5px solid var(--amber);border-left:5px solid var(--amber);border-radius:var(--radius-sm);padding:11px 14px;margin-bottom:6px">
-      <span style="font-size:16px;flex-shrink:0">📌</span>
-      <div style="flex:1;font-size:13px;color:#7a4a00;line-height:1.4">${msg}
-        <div style="font-size:11px;color:#a9822f;margin-top:3px">— ${auteur}, ${dateStr}</div>
-      </div>
-      <button onclick="modifierAnnonce(${a.ID})" title="Modifier cette annonce" style="background:none;border:none;color:#a9822f;cursor:pointer;font-size:13px;padding:2px 4px;flex-shrink:0">✏️</button>
-      <button onclick="retirerAnnonce(${a.ID})" title="Retirer cette annonce" style="background:none;border:none;color:#a9822f;cursor:pointer;font-size:14px;padding:2px 4px;flex-shrink:0">✕</button>
+  const list=(DATA.annonces||[]).filter(a=>!annExpiree(a));
+  const cotes=list.filter(annEstCote),infos=list.filter(a=>!annEstCote(a));
+  const pied=a=>{
+    const src=f(a,'Source')==='Magasin'?'<span style="background:#0e2d57;color:#fff;border-radius:4px;padding:1px 6px;font-size:10px;font-weight:700;margin-right:4px">🏬 MAGASIN</span>':'';
+    const exp=f(a,'Expire_Le')?` · affiché jusqu'au ${_annDate(f(a,'Expire_Le'))}`:'';
+    return `<div style="font-size:11px;opacity:.85;margin-top:3px">${src}— ${_annEsc(f(a,'Auteur')||'—')}, ${fmtDate(f(a,'Created'))}${exp}</div>`;
+  };
+  const btns=(a,col,cote)=>`<button onclick="modifierAnnonce(${a.ID})" title="Modifier" style="background:none;border:none;color:${col};cursor:pointer;font-size:13px;padding:2px 4px;flex-shrink:0">✏️</button>
+      <button onclick="retirerAnnonce(${a.ID})" title="${cote?'Libérer : l\'article n\'est plus réservé':'Retirer cette annonce'}" style="background:none;border:${cote?'1px solid '+col:'none'};border-radius:6px;color:${col};cursor:pointer;font-size:${cote?'11.5px':'14px'};font-weight:700;padding:2px 6px;flex-shrink:0">${cote?'✓ Libérer':'✕'}</button>`;
+  const htmlCotes=cotes.map(a=>{
+    const ref=f(a,'Article'),st=_annStock(ref),q=f(a,'Qte');
+    const stTxt=st==null?'':` · stock Image ${st}${q!=null?` → <strong>${Math.max(0,st-Number(q))} vendable${st-Number(q)>1?'s':''}</strong>`:''}`;
+    return`<div style="display:flex;align-items:flex-start;gap:10px;background:#f3e8ff;border:1.5px solid #7c3aed;border-left:5px solid #7c3aed;border-radius:var(--radius-sm);padding:11px 14px;margin-bottom:6px">
+      <span style="font-size:16px;flex-shrink:0">📦</span>
+      <div style="flex:1;font-size:13px;color:#4c1d95;line-height:1.4">
+        <strong>NE PAS VENDRE — ${_annEsc(q??'?')} × <span style="font-family:var(--font-mono)">${_annEsc(ref)}</span></strong> ${_annEsc(f(a,'Designation')||'')}
+        · réservé pour <strong>${_annEsc(f(a,'Client_Reserve')||'?')}</strong>${f(a,'Demande_Par')?` (demandé par ${_annEsc(f(a,'Demande_Par'))})`:''}${stTxt}
+        ${(()=>{const m=String(f(a,'Message')||''),i=m.indexOf('ne pas vendre. ');return i>=0?`<div style="font-style:italic;margin-top:2px">${_annEsc(m.slice(i+15))}</div>`:'';})()}
+        ${pied(a)}
+      </div>${btns(a,'#6d28d9',true)}
     </div>`;
   }).join('');
-  host.innerHTML=cartes+`<button onclick="ajouterAnnonce()" class="btn" style="height:28px;font-size:11.5px;margin-bottom:10px">📌 + Annonce</button>`;
+  const htmlInfos=infos.map(a=>`<div style="display:flex;align-items:flex-start;gap:10px;background:#fff3e0;border:1.5px solid var(--amber);border-left:5px solid var(--amber);border-radius:var(--radius-sm);padding:11px 14px;margin-bottom:6px">
+      <span style="font-size:16px;flex-shrink:0">📌</span>
+      <div style="flex:1;font-size:13px;color:#7a4a00;line-height:1.4">${_annEsc(f(a,'Message')||'')}${pied(a)}</div>${btns(a,'#a9822f',false)}
+    </div>`).join('');
+  const manq=DATA.annColsManquantes&&DATA.annColsManquantes.length;
+  host.innerHTML=htmlCotes+htmlInfos+`<div style="display:flex;gap:8px;margin-bottom:10px">
+    <button onclick="ajouterAnnonce()" class="btn" style="height:28px;font-size:11.5px">📌 + Annonce / mise de côté</button>
+    ${manq?`<button onclick="annCreerColonnes()" class="btn navy" style="height:28px;font-size:11.5px">🛠 Activer les mises de côté</button>`:''}</div>`;
+}
+// Fenêtre de saisie (création ou modification)
+function annFenetre(a){
+  return new Promise(resolve=>{
+    document.getElementById('ann-ov')?.remove();
+    const cote0=a?annEstCote(a):true;
+    const ov=document.createElement('div');ov.id='ann-ov';
+    ov.style.cssText='position:fixed;inset:0;background:rgba(14,45,87,.45);z-index:10050;display:flex;align-items:center;justify-content:center;padding:16px';
+    const lab='display:block;font-size:12px;font-weight:700;color:var(--text-muted);margin:10px 0 4px';
+    const inp='width:100%;box-sizing:border-box;height:34px;padding:0 10px;border:1px solid var(--border);border-radius:6px;font-size:13px';
+    const exp=a&&f(a,'Expire_Le')?String(f(a,'Expire_Le')).slice(0,10):_annDans(7);
+    const noteInit=a?(annEstCote(a)?(()=>{const m=String(f(a,'Message')||''),i=m.indexOf('ne pas vendre. ');return i>=0?m.slice(i+15):'';})():f(a,'Message')||''):'';
+    ov.innerHTML=`<div style="background:#fff;border-radius:12px;max-width:520px;width:100%;padding:20px 22px;box-shadow:0 20px 60px rgba(0,0,0,.3)">
+      <div style="font-size:16px;font-weight:800;color:var(--navy);margin-bottom:6px">${a?'✏️ Modifier':'📌 Nouvelle annonce'}</div>
+      <div style="display:flex;gap:6px;margin:8px 0 4px">
+        <button type="button" data-t="cote" class="btn" style="height:30px;font-size:12px">📦 Mise de côté</button>
+        <button type="button" data-t="info" class="btn" style="height:30px;font-size:12px">💬 Info</button>
+      </div>
+      <div id="ann-cote">
+        <label style="${lab}">Référence article *</label><input id="ann-ref" list="ann-dl" style="${inp};font-family:var(--font-mono)" value="${_annEsc(a?f(a,'Article')||'':'')}" autocomplete="off">
+        <datalist id="ann-dl"></datalist><div id="ann-des" style="font-size:12px;color:var(--text-muted);margin-top:3px"></div>
+        <div style="display:flex;gap:10px"><div style="flex:1"><label style="${lab}">Quantité *</label><input id="ann-q" type="number" min="0" step="any" style="${inp}" value="${_annEsc(a?f(a,'Qte')??'':'')}"></div>
+        <div style="flex:2"><label style="${lab}">Pour quel client *</label><input id="ann-cli" style="${inp}" value="${_annEsc(a?f(a,'Client_Reserve')||'':'')}"></div></div>
+        <label style="${lab}">Demandé par</label><input id="ann-dem" style="${inp}" value="${_annEsc(a?f(a,'Demande_Par')||'':(vendeurConnecte()||''))}">
+      </div>
+      <label style="${lab}" id="ann-msg-lab">Message</label><textarea id="ann-msg" rows="3" style="${inp};height:auto;padding:8px 10px">${_annEsc(noteInit)}</textarea>
+      <label style="${lab}">Afficher jusqu'au *</label><input id="ann-exp" type="date" style="${inp}" value="${exp}">
+      <div id="ann-err" style="color:#b91c1c;font-size:12px;margin-top:8px;min-height:14px"></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px">
+        <button type="button" class="btn" data-act="annuler">Annuler</button><button type="button" class="btn navy" data-act="ok">${a?'Enregistrer':'Publier'}</button>
+      </div></div>`;
+    document.body.appendChild(ov);
+    const $=id=>ov.querySelector('#'+id);
+    let type=cote0?'cote':'info';
+    const majT=()=>{$('ann-cote').style.display=type==='cote'?'block':'none';$('ann-msg-lab').textContent=type==='cote'?'Précision (facultatif)':'Message *';
+      ov.querySelectorAll('[data-t]').forEach(b=>{const on=b.dataset.t===type;b.style.background=on?'var(--navy)':'';b.style.color=on?'#fff':'';});};
+    ov.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{type=b.dataset.t;majT();});
+    const majDes=()=>{const R=$('ann-ref').value.trim().toUpperCase();const c=(DATA.catalogue||[]).find(x=>String(x.Title||'').trim().toUpperCase()===R);
+      $('ann-des').textContent=!R?'':c?`${c.field_1||''}${_annStock(R)!=null?' · stock Image '+_annStock(R):''}`:'Référence inconnue du catalogue';};
+    $('ann-ref').addEventListener('input',()=>{
+      const R=$('ann-ref').value.trim().toUpperCase();
+      $('ann-dl').innerHTML=R.length<2?'':(DATA.catalogue||[]).filter(x=>String(x.Title||'').toUpperCase().startsWith(R)).slice(0,30).map(x=>`<option value="${_annEsc(x.Title)}">${_annEsc(x.field_1||'')}</option>`).join('');
+      majDes();
+    });
+    majDes();majT();
+    const fermer=v=>{ov.remove();resolve(v);};
+    ov.querySelector('[data-act="annuler"]').onclick=()=>fermer(null);
+    ov.querySelector('[data-act="ok"]').onclick=()=>{
+      const err=m=>{$('ann-err').textContent=m;};
+      const note=$('ann-msg').value.trim(),exp=$('ann-exp').value;
+      if(!exp)return err('Choisis jusqu\'à quand afficher l\'annonce.');
+      if(type==='info'){if(!note)return err('Écris le message.');return fermer({Type_Annonce:'Info',Message:note,Article:'',Designation:'',Qte:null,Client_Reserve:'',Demande_Par:'',Expire_Le:exp+'T12:00:00Z'});}
+      const ref=$('ann-ref').value.trim().toUpperCase(),q=parseFloat(String($('ann-q').value).replace(',','.')),cli=$('ann-cli').value.trim(),dem=$('ann-dem').value.trim();
+      if(!ref)return err('Indique la référence.');if(!(q>0))return err('Indique la quantité.');if(!cli)return err('Indique le client.');
+      const c=(DATA.catalogue||[]).find(x=>String(x.Title||'').trim().toUpperCase()===ref),des=c?(c.field_1||''):'';
+      const msg=`MISE DE CÔTÉ — ${q} × ${ref}${des?' '+des:''} pour ${cli}${dem?` (demandé par ${dem})`:''} — ne pas vendre${note?'. '+note:''}`;
+      fermer({Type_Annonce:'Mise de côté',Message:msg,Article:ref,Designation:des,Qte:q,Client_Reserve:cli,Demande_Par:dem,Expire_Le:exp+'T12:00:00Z'});
+    };
+  });
+}
+// Si les colonnes n'existent pas encore, on n'envoie que Title/Message/Auteur (le texte contient tout)
+function _annCorps(v){
+  const base={Title:v.Message.slice(0,80),Message:v.Message};
+  if(DATA.annColsManquantes&&DATA.annColsManquantes.length)return base;
+  return {...base,Type_Annonce:v.Type_Annonce,Article:v.Article,Designation:v.Designation,Qte:v.Qte,Client_Reserve:v.Client_Reserve,Demande_Par:v.Demande_Par,Expire_Le:v.Expire_Le};
 }
 async function ajouterAnnonce(){
-  const msg=prompt('Message à afficher pour tous les vendeurs :\n(ex : Ne pas vendre les grilles concave en stock — réservées pour SAS TRAPEG)');
-  if(!msg||!msg.trim())return;
+  const v=await annFenetre(null);
+  if(!v)return;
   try{
     const auteur=vendeurConnecte()||sessionStorage.getItem('user_name')||'—';
-    const created=await spPost('sites/BondeCommande','Annonces',{Title:msg.trim().slice(0,80),Message:msg.trim(),Auteur:auteur});
+    const corps={..._annCorps(v),Auteur:auteur};
+    if(!(DATA.annColsManquantes&&DATA.annColsManquantes.length))corps.Source='Bureau';
+    const created=await spPost('sites/BondeCommande','Annonces',corps);
     if(created){
-      const createdNorm={...created,ID:created.ID??created.Id,Message:msg.trim(),Auteur:auteur,Created:new Date().toISOString()};
-      DATA.annonces=[createdNorm,...(DATA.annonces||[])];
+      DATA.annonces=[{...corps,ID:created.ID??created.Id,Created:new Date().toISOString()},...(DATA.annonces||[])];
       renderAnnonces();
-      toast('📌 Annonce publiée pour tous les vendeurs','ok');
+      toast(v.Article?'📦 Mise de côté publiée pour tous les vendeurs':'📌 Annonce publiée pour tous les vendeurs','ok');
     }
   }catch(e){toast('🔴 Impossible de publier l\'annonce : '+e.message,'ko');}
 }
 async function modifierAnnonce(id){
   const a=(DATA.annonces||[]).find(x=>x.ID===id);
   if(!a)return;
-  const nouveau=prompt('Modifier le message :',f(a,'Message')||'');
-  if(nouveau===null)return; // annulé
-  const texte=nouveau.trim();
-  if(!texte){toast('⚠️ Le message ne peut pas être vide','warn');return;}
+  const v=await annFenetre(a);
+  if(!v)return;
   try{
-    await spPatch('sites/BondeCommande','Annonces',id,{Title:texte.slice(0,80),Message:texte});
-    a.Message=texte;a.Title=texte.slice(0,80);
+    const corps=_annCorps(v);
+    await spPatch('sites/BondeCommande','Annonces',id,corps);
+    Object.assign(a,corps);
     renderAnnonces();
     toast('✅ Annonce modifiée','ok');
   }catch(e){toast('🔴 Modification impossible : '+e.message,'ko');}
 }
 async function retirerAnnonce(id){
-  const ok=await showConfirm('Retirer cette annonce ?','Elle ne sera plus visible pour personne.','Retirer','delete');
+  const a=(DATA.annonces||[]).find(x=>x.ID===id);
+  const cote=a&&annEstCote(a);
+  const ok=await showConfirm(cote?'Libérer cette mise de côté ?':'Retirer cette annonce ?',cote?'Les articles redeviennent vendables pour tout le monde.':'Elle ne sera plus visible pour personne.',cote?'Libérer':'Retirer','delete');
   if(!ok)return;
   try{
-    await spDelete('sites/BondeCommande','Annonces',id);
-    DATA.annonces=(DATA.annonces||[]).filter(a=>a.ID!==id);
+    // Mise de côté : on garde la trace (date de fin = hier) ; info : suppression comme avant
+    if(cote&&!(DATA.annColsManquantes&&DATA.annColsManquantes.length)){
+      const hier=_annDans(-1)+'T12:00:00Z';
+      await spPatch('sites/BondeCommande','Annonces',id,{Expire_Le:hier});
+      a.Expire_Le=hier;
+    }else{
+      await spDelete('sites/BondeCommande','Annonces',id);
+      DATA.annonces=(DATA.annonces||[]).filter(a=>a.ID!==id);
+    }
     renderAnnonces();
-    toast('✅ Annonce retirée','ok');
+    toast(cote?'✅ Mise de côté libérée':'✅ Annonce retirée','ok');
   }catch(e){toast('🔴 Suppression impossible : '+e.message,'ko');}
 }
 
@@ -1982,7 +2107,7 @@ async function loadAll(){
       // Lignes_Scan — détail des articles scannés par session
       fetchLignesScan(),
       // Annonces — bandeau d'alerte partagé entre vendeurs
-      spFetch('sites/BondeCommande','Annonces','$select=ID,Message,Auteur,Created&$orderby=ID desc&$top=20')
+      spFetch('sites/BondeCommande','Annonces','$select=*&$orderby=ID desc&$top=60')
     ]);
 
     // Dégradation par bloc : une liste en échec n'invalide plus tout le dashboard.
@@ -2028,7 +2153,7 @@ async function loadAll(){
     // Debug: log first suivi item to help identify field names
 
     _lastLoad=Date.now();updateTimer();
-    buildFilters();renderAll();updateBadges();buildSGVendeurs();renderAnnonces();
+    buildFilters();renderAll();updateBadges();buildSGVendeurs();renderAnnonces();annVerifierColonnes();
     saveCache();hideOfflineBanner();
     showRappelFacturation(); // une seule fois par session
     initSortableHeaders();
