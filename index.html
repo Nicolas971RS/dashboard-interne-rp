@@ -2960,6 +2960,144 @@ async function majBlocBons(sessionId){
     +(items.length?lignes:'<div style="color:var(--text-muted)">Aucun bon signé au magasin pour ces livraisons.</div>')
     +`<div style="font-size:11px;color:var(--text-muted);margin-top:4px">${estNumeroFC(f(s,'Numero_BL'))?'Signés par la personne qui a retiré la marchandise (client ou chauffeur). Ils servent en cas de litige.':'Le BL signé au comptoir reste le document envoyé avec la facture. Ces bons servent en cas de litige.'}</div>`;
 }
+// ═══ BL SIGNÉ SUR SITE → DOCUWARE ═══
+// Docuware ne reconnaît que la mise en page du BL Image (n° BL, code client CC…, chantier CH…,
+// commande). Le bon « sur site » du Portail Scan a sa propre mise en page : refusé.
+// On reproduit donc ce que fait la tablette du comptoir : la signature du client (avec nom,
+// motif, date) est apposée sur le BL Image d'origine, inchangé, puis rangée dans
+// BL_Signés/RXP<n°>.pdf (écrase le bon du portail s'il y avait été copié).
+const _estBLOriginal=a=>/^BL_original_/i.test(a.FileName||'');
+const _estBLDocuware=a=>/^BL_docuware_/i.test(a.FileName||'');
+async function joindreBLOriginal(numero,file,sessionExistante){
+  let sess=sessionExistante||null;
+  for(const w of(sess?[]:[1500,2500,4000,6000,10000,15000,20000])){
+    await new Promise(r=>setTimeout(r,w));
+    sess=await refetchSessionByBL(numero);
+    if(sess)break;
+  }
+  if(!sess){toast(`⚠️ BL ${numero} : BL d'origine non joint (livraison pas encore créée). Le vendeur le déposera au moment de créer le BL Docuware.`,'ko');return false;}
+  try{await spAddAttachment('sites/BondeCommande','Sessions_Scan',sess.ID,`BL_original_${String(numero).replace(/[^\w-]/g,'')}.pdf`,await file.arrayBuffer());return true;}
+  catch(e){console.warn('[BL original]',e.message);return false;}
+}
+// Position d'un libellé dans la 1re page d'un PDF (pdf.js) : {x,y,w,h} en points PDF
+async function _posTexte(buf,re){
+  const pdfjsLib=await chargerPdfjs();
+  const pdf=await pdfjsLib.getDocument({data:new Uint8Array(buf.slice(0))}).promise;
+  const pg=await pdf.getPage(1);const vp=pg.getViewport({scale:1});
+  const tc=await pg.getTextContent();
+  const it=tc.items.filter(i=>re.test(i.str)).pop(); // le plus bas/dernier
+  return{pos:it?{x:it.transform[4],y:it.transform[5]}:null,w:vp.width,h:vp.height};
+}
+// Texte complet de la 1re page (pdf.js), pour relire Nom / Motif / Date du bon
+async function _lignesTexte(buf){
+  const pdfjsLib=await chargerPdfjs();
+  const pdf=await pdfjsLib.getDocument({data:new Uint8Array(buf.slice(0))}).promise;
+  const tc=await(await pdf.getPage(1)).getTextContent();
+  return tc.items.map(i=>String(i.str||'').trim()).filter(Boolean);
+}
+// Seuls l'image de la signature et 3 lignes de texte sont ajoutées au BL Image : rien
+// d'autre du bon n'entre dans le fichier (Docuware lit le texte du BL d'origine).
+async function _apposerSignature(bufOriginal,bufBon){
+  if(typeof PDFLib==='undefined')throw new Error('Bibliothèque PDF non chargée : recharge la page.');
+  const {PDFDocument,PDFName,PDFObjectCopier,pushGraphicsState,popGraphicsState,concatTransformationMatrix,drawObject,StandardFonts,rgb}=PDFLib;
+  const bon=await PDFDocument.load(bufBon);
+  const xo=bon.getPage(0).node.Resources()?.lookup(PDFName.of('XObject'));
+  let sig=null;
+  if(xo)for(const [,ref] of xo.entries()){
+    const st=bon.context.lookup(ref),d=st&&st.dict;if(!d)continue;
+    if(String(d.get(PDFName.of('Subtype')))!=='/Image')continue;
+    const w=d.lookup(PDFName.of('Width')).asNumber(),hh=d.lookup(PDFName.of('Height')).asNumber();
+    const sc=(d.has(PDFName.of('SMask'))?1e9:0)+w*hh; // la signature est le PNG transparent
+    if(!sig||sc>sig.sc)sig={ref,w,h:hh,sc};
+  }
+  if(!sig)throw new Error('signature introuvable dans le bon du portail');
+  const tx=await _lignesTexte(bufBon);
+  const val=re=>{const t=tx.find(x=>re.test(x));return t?t.replace(re,'').trim():'';};
+  const nom=val(/^Nom\s*:\s*/i),motif=val(/^Motif\s*:\s*/i)||'Réception sur site';
+  let date=val(/^Date\s*:\s*/i);const fuseau=tx.find(x=>/^\(UTC/.test(x));if(date&&fuseau)date+=' '+fuseau;
+  const so=await _posTexte(bufOriginal,/SIGNATURE\s*CLIENT/i);
+  const doc=await PDFDocument.load(bufOriginal);
+  const page=doc.getPage(0);const {width:W,height:H}=page.getSize();
+  const ox=so.pos?so.pos.x:W*0.28,oy=so.pos?so.pos.y:H*0.155;
+  const ref=doc.context.register(PDFObjectCopier.for(bon.context,doc.context).copy(bon.context.lookup(sig.ref)));
+  const nm=page.node.newXObject('SigClient',ref);
+  const k=Math.min(220/sig.w,80/sig.h),dw=sig.w*k,dh=sig.h*k;
+  page.pushOperators(pushGraphicsState(),concatTransformationMatrix(dw,0,0,dh,ox-4,oy+14),drawObject(nm),popGraphicsState());
+  const fnt=await doc.embedFont(StandardFonts.Helvetica);
+  const wa=t=>String(t).normalize('NFC').replace(/[^\x20-\x7E\u00A0-\u00FF]/g,'');
+  [['Nom: '+nom,oy+28],['Motif: '+motif,oy+21],['Date: '+date,oy+14]].forEach(([t,y])=>page.drawText(wa(t),{x:ox,y,size:5.5,font:fnt,color:rgb(0,0,0)}));
+  return await doc.save();
+}
+async function _deposerBLSignes(numero,bytes){
+  const nom='RXP'+String(numero).replace(/[^\w-]/g,'')+'.pdf';
+  let dernier='';
+  for(const bib of['Shared Documents','Documents partages','Documents partagés']){
+    const dossier=`/sites/RseauxPlus/${bib}/BL_Signés`;
+    const r=await fetch(`${C.spRoot}/sites/RseauxPlus/_api/web/GetFolderByServerRelativeUrl(@d)/Files/add(url='${nom}',overwrite=true)?@d='${encodeURIComponent(dossier)}'`,
+      {method:'POST',headers:{'Authorization':`Bearer ${getToken()}`,'Accept':'application/json;odata=nometadata'},body:bytes});
+    if(r.status===401){sessionStorage.clear();location.reload();throw new Error('401');}
+    if(r.ok)return nom;
+    dernier=`HTTP ${r.status} ${(await r.text().catch(()=>'')).replace(/<[^>]+>/g,' ').slice(0,140)}`;
+  }
+  throw new Error('dépôt dans BL_Signés refusé : '+dernier);
+}
+// Bouton du bloc « sur site » : file = BL Image choisi à la main (sinon BL_original joint à l'émission)
+async function creerBLDocuware(sessionId,file,btn){
+  const s=(DATA.sessionsScan||[]).find(x=>x.ID===sessionId);if(!s)return;
+  const numero=String(f(s,'Numero_BL')||'').trim();
+  const zone=document.getElementById('sp-dw-'+sessionId);
+  const dire=(t,c)=>{if(zone)zone.querySelector('.dw-msg').innerHTML=`<span style="color:${c||'inherit'}">${t}</span>`;};
+  if(btn)btn.disabled=true;
+  try{
+    dire('⏳ Préparation du BL signé…');
+    const pjs=await getAttachments('sites/BondeCommande','Sessions_Scan',sessionId)||[];
+    const bon=pjs.filter(a=>/^BL_signe_/i.test(a.FileName||'')).sort((a,b)=>String(b.FileName).localeCompare(String(a.FileName)))[0];
+    if(!bon)throw new Error('aucun bon signé sur site sur cette livraison');
+    let bufO;
+    if(file){
+      if(!/\.pdf$/i.test(file.name))throw new Error('il faut le PDF du BL sorti d’Image');
+      const t=await _posTexte(await file.arrayBuffer(),new RegExp('^\\s*'+numero+'\\s*$'));
+      if(!t.pos&&!(await _posTexte(await file.arrayBuffer(),new RegExp(numero))).pos)throw new Error(`ce PDF ne contient pas le n° ${numero} : est-ce le bon BL ?`);
+      bufO=await file.arrayBuffer();
+      try{if(!pjs.some(_estBLOriginal))await spAddAttachment('sites/BondeCommande','Sessions_Scan',sessionId,`BL_original_${numero.replace(/[^\w-]/g,'')}.pdf`,bufO.slice(0));}catch(e){}
+    }else{
+      const o=pjs.find(_estBLOriginal);
+      if(!o)throw new Error('dépose le PDF du BL sorti d’Image');
+      bufO=await lirePieceJointe('sites/BondeCommande','Sessions_Scan',sessionId,o);
+    }
+    const bufB=await lirePieceJointe('sites/BondeCommande','Sessions_Scan',sessionId,bon);
+    const bytes=await _apposerSignature(bufO,bufB);
+    const nom=await _deposerBLSignes(numero,bytes);
+    try{await spAddAttachment('sites/BondeCommande','Sessions_Scan',sessionId,`BL_docuware_${numero.replace(/[^\w-]/g,'')}.pdf`,bytes);}catch(e){console.warn('[BL docuware] trace',e.message);}
+    toast(`✅ BL ${numero} signé rangé dans BL_Signés (${nom}) pour Docuware`);
+    majBlocDocuware(sessionId);
+  }catch(e){dire('🔴 '+_escD(e.message),'#b91c1c');if(btn)btn.disabled=false;}
+}
+async function majBlocDocuware(sessionId){
+  const zone=document.getElementById('sp-dw-'+sessionId);if(!zone)return;
+  const s=(DATA.sessionsScan||[]).find(x=>x.ID===sessionId);
+  const numero=String(f(s,'Numero_BL')||'').trim();
+  let pjs=[];try{pjs=await getAttachments('sites/BondeCommande','Sessions_Scan',sessionId)||[];}catch(e){}
+  const bon=pjs.some(a=>/^BL_signe_/i.test(a.FileName||''));
+  if(!bon){zone.style.display='none';return;}
+  zone.style.display='block';
+  const fait=pjs.find(_estBLDocuware),orig=pjs.some(_estBLOriginal);
+  if(fait){
+    const k='dw_'+sessionId;window._bonsUrls=window._bonsUrls||{};window._bonsUrls[k]=C.spRoot+encodeURI(String(fait.ServerRelativeUrl||''));
+    zone.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><span>📄 <strong>BL ${_escD(numero)} signé pour Docuware</strong> : rangé dans BL_Signés (RXP${_escD(numero)}.pdf).</span>
+      <span style="display:flex;gap:6px"><button class="btn" style="height:26px;font-size:11px" onclick="window.open(window._bonsUrls['${k}'],'_blank')">👁 Voir</button>
+      <label class="btn" style="height:26px;font-size:11px;cursor:pointer">↻ Refaire<input type="file" accept=".pdf" style="display:none" onchange="creerBLDocuware(${sessionId},this.files[0],null)"></label></span></div><div class="dw-msg" style="font-size:11.5px"></div>`;
+    zone.style.cssText+=';background:#f0fdf4;border-color:#86efac;color:#14532d';
+    return;
+  }
+  zone.style.cssText+=';background:#fff7ed;border-color:#fdba74;color:#7c2d12';
+  zone.innerHTML=`<div style="font-weight:700;margin-bottom:4px">📄 BL signé pour Docuware : à créer</div>
+    <div style="font-size:12px;margin-bottom:6px">Docuware ne lit que le BL d'Image. La signature du client est apposée sur le BL d'origine, puis rangée dans BL_Signés.</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+      ${orig?`<button class="btn" style="height:28px;font-size:12px;background:#c2410c;color:#fff;border-color:#c2410c" onclick="creerBLDocuware(${sessionId},null,this)">📄 Créer le BL signé Docuware</button>`:''}
+      <label class="btn" style="height:28px;font-size:12px;cursor:pointer;${orig?'':'background:#c2410c;color:#fff;border-color:#c2410c'}">${orig?'ou déposer un autre PDF du BL':'📄 Déposer le PDF du BL '+_escD(numero)+' (Image)'}<input type="file" accept=".pdf" style="display:none" onchange="creerBLDocuware(${sessionId},this.files[0],null)"></label>
+    </div><div class="dw-msg" style="font-size:11.5px;margin-top:4px"></div>`;
+}
 // ═══ ✉️ PRÉPARER LE MAIL DES BONS SIGNÉS (litige / demande client) ═══
 // Crée un BROUILLON dans la boîte Outlook du vendeur connecté (Microsoft Graph,
 // autorisation déléguée Mail.ReadWrite), avec les PDF en pièces jointes et un texte
@@ -7753,10 +7891,11 @@ async function rcLireDevis(file){
     const r=await lireDevisPDF(buf.slice(0),m=>{info.textContent='⏳ '+m;});
     const m=new Map();
     r.lignes.forEach(l=>{const k=_rcRef(l.brut);const x=m.get(k);if(x)x.qte+=l.qte;else m.set(k,{ref:String(l.brut).trim(),des:l.des,qte:l.qte});});
+    if(!m.size)throw new Error('aucun article de devis lu dans « '+file.name+' » : est-ce bien le PDF du devis (et pas un BL) ?');
     const num=(String(r.texte||'').match(/(?<!\d)(7\d{5})(?!\d)/)||[])[1]||'';
     _rc.devis={nom:file.name,num,lignes:[...m.values()]};
     info.innerHTML=`✅ ${m.size} articles lus${num?' — devis '+num:''}${r.methode==='ocr'?' (scan : vérifie les quantités)':''}`;
-  }catch(e){_rc.devis=null;info.textContent='❌ '+e.message;}
+  }catch(e){_rc.devis=null;info.textContent='❌ '+(e&&e.message||String(e)||'lecture impossible');}
   rcRendre();
 }
 async function rcLireBLs(files){
@@ -9080,7 +9219,10 @@ function openSessionPanel(id){
     :`<div style="border:1px solid ${_site?'#93c5fd':'var(--border)'};background:${_site?'#eff6ff':'#fff'};border-radius:var(--radius-sm);padding:8px 12px;margin-bottom:12px;font-size:12.5px;color:${_site?'#1e3a8a':'var(--text-muted)'};display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
       <span>🚚 Livraison sur site : <strong>${_site?'OUI — le client signera sur la tablette du magasinier':'non'}</strong></span>
       <button class="btn" data-label="1" style="height:26px;font-size:11.5px${_site?'':';color:#1e3a8a;border-color:#93c5fd'}" onclick="this.disabled=true;basculerSurSite(${id})">${_site?'Retirer':'🚚 Marquer « sur site »'}</button></div>`);
-  openPanel(iconBLFC(f(s,'Numero_BL'))+' '+(f(s,'Numero_BL')||'BL'),_bandeauInc+_blocSite+_blocBLS+_blocBons+_blocDBC+html);
+  // Sur site (BL, pas FC) : BL Image signé à ranger pour Docuware
+  const _blocDW=(_livCli&&_finS&&_site&&!estNumeroFC(_numS))?`<div id="sp-dw-${id}" style="display:none;border:1px solid var(--border);border-radius:var(--radius-sm);padding:9px 12px;margin-bottom:12px;font-size:12.5px"></div>`:'';
+  openPanel(iconBLFC(f(s,'Numero_BL'))+' '+(f(s,'Numero_BL')||'BL'),_bandeauInc+_blocSite+_blocDW+_blocBLS+_blocBons+_blocDBC+html);
+  if(_blocDW)majBlocDocuware(id);
   if(_avecBLS)majBlocBLSigne(id);
   if(_avecBons)majBlocBons(id);
 }
@@ -15171,6 +15313,7 @@ async function emettreBL(){
     }
     const _bls=(!surSite&&_emPdf&&_emPdf.fichier&&document.getElementById('em-pdf-signe')?.checked)?_emPdf.fichier:null;
     if(_bls)joindreBLSigneSession(numero,_bls,_prepE);
+    if(surSite&&_emPdf&&_emPdf.fichier&&/\.pdf$/i.test(_emPdf.fichier.name))joindreBLOriginal(numero,_emPdf.fichier,_prepE); // pour le BL Docuware
     let _sp='';
     try{_sp=await emLancerSplit(selBC,numero);}catch(e){toast('🔴 BC suffixé non créé : '+e.message,'ko');}
     if(_depRep&&_depMq.length)await depEnregistrer(_depMq,{source:'Nouveau BL',statut:_depRep.choix==='retenir'?'À prévenir':'Livré sans requis',motif:_depRep.motif,
@@ -15206,6 +15349,7 @@ async function emettreBL(){
   if(surSite)marquerSurSiteApresEmission(numero);
   const _blsFichier=(!isInv&&!surSite&&_emPdf&&_emPdf.fichier&&document.getElementById('em-pdf-signe')?.checked)?_emPdf.fichier:null;
   if(_blsFichier)joindreBLSigneSession(numero,_blsFichier);
+  if(!isInv&&surSite&&_emPdf&&_emPdf.fichier&&/\.pdf$/i.test(_emPdf.fichier.name))joindreBLOriginal(numero,_emPdf.fichier); // pour le BL Docuware
   let _split='';
   if(selBC){
     try{_split=await emLancerSplit(selBC,numero);}
