@@ -491,9 +491,8 @@
 
   <div class="main">
     <div class="error-box" id="errorBox"></div>
-    <!-- L'ÉTAT D'ESPRIT DE LA SEMAINE (fichier esprit-semaine.js) -->
-    <div id="esprit-semaine" data-mode="dash"></div>
-<script>(function(){var s=document.createElement('script');s.charset='utf-8';s.src='https://nicolas971rs.github.io/dashboard-interne-rp/esprit-semaine.js?v='+Math.floor(Date.now()/36e5);document.body.appendChild(s);})();</script>
+    <!-- L'ÉTAT D'ESPRIT DE LA SEMAINE (liste Annonces, Type_Annonce = Esprit) -->
+    <div id="esprit-semaine"></div>
 
     <!-- VUE MATIN -->
     <div id="tab-matin" class="section-bloc">
@@ -1933,6 +1932,7 @@ async function annCreerColonnes(){
   }catch(e){toast('🔴 '+e.message,'ko');}
 }
 function renderAnnonces(){
+  try{renderEsprit();}catch(e){console.warn('[Esprit]',e);}
   const host=document.getElementById('annonces-bandeau');
   if(!host)return;
   const list=(DATA.annonces||[]).filter(a=>!annExpiree(a));
@@ -1967,6 +1967,73 @@ function renderAnnonces(){
   host.innerHTML=htmlCotes+htmlInfos+`<div style="display:flex;gap:8px;margin-bottom:10px">
     <button onclick="ajouterAnnonce()" class="btn" style="height:28px;font-size:11.5px">📌 + Annonce / mise de côté</button>
     ${manq?`<button onclick="annCreerColonnes()" class="btn navy" style="height:28px;font-size:11.5px">🛠 Activer les mises de côté</button>`:''}</div>`;
+}
+// ═══ L'ÉTAT D'ESPRIT DE LA SEMAINE ═══
+// Stockée dans la liste Annonces (Type_Annonce = Esprit, Title = phrase, Message = phrase + explication).
+// La plus récente s'affiche (dashboard + portail Scan). Exclue du bandeau d'annonces.
+// Bouton ✏️ réservé à Nicolas et Fabrice.
+function espritEditeur(){const me=normNom(sessionStorage.getItem('user_name')||'');return /lemond|carew/.test(me);}
+function espritActuelle(){const l=(DATA.esprit||[]).slice().sort((a,b)=>Number(b.ID)-Number(a.ID));return l[0]||null;}
+function espritTextes(a){
+  const ph=String(f(a,'Title')||'').trim();let msg=String(f(a,'Message')||'').trim();
+  if(ph&&msg.startsWith(ph))msg=msg.slice(ph.length).trim();
+  return {phrase:ph||msg,message:ph?msg:''};
+}
+function renderEsprit(){
+  const host=document.getElementById('esprit-semaine');if(!host)return;
+  const a=espritActuelle(),ed=espritEditeur();
+  if(!a){host.innerHTML=ed?`<div style="margin:0 0 12px"><button class="btn" onclick="publierEsprit()" style="height:28px;font-size:11.5px;color:#00838f;border-color:#b2e0e5">✦ Publier l'état d'esprit de la semaine</button></div>`:'';return;}
+  const {phrase,message}=espritTextes(a);
+  host.innerHTML=`<div style="background:#e0f5f7;border:1px solid #b2e0e5;border-left:4px solid #00838f;border-radius:8px;padding:8px 14px;margin:0 0 12px;color:#0a1f3d">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <span style="font-size:10.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#00838f;white-space:nowrap">✦ État d'esprit de la semaine</span>
+      <span ${message?`onclick="const m=document.getElementById('esprit-msg');m.style.display=m.style.display==='none'?'block':'none'" title="Voir le message" style="cursor:pointer;`:'style="'}flex:1;min-width:200px;font-size:14px;font-weight:700;line-height:1.35">« ${_annEsc(phrase)} »</span>
+      <span style="font-size:11px;font-style:italic;color:#4b6475;white-space:nowrap">L'esprit Réseaux Plus</span>
+      ${ed?`<button onclick="publierEsprit()" title="Changer la phrase" style="background:none;border:none;color:#00838f;cursor:pointer;font-size:13px;padding:2px 4px">✏️</button>`:''}
+    </div>
+    ${message?`<div id="esprit-msg" style="display:none;margin-top:8px;padding-top:8px;border-top:1px dashed #9fd3d9;font-size:12.5px;line-height:1.5;color:#163e75;white-space:pre-line">${_annEsc(message)}</div>`:''}
+  </div>`;
+}
+async function publierEsprit(){
+  const act=espritActuelle(),t0=act?espritTextes(act):{phrase:'',message:''};
+  const v=await new Promise(resolve=>{
+    document.getElementById('esprit-ov')?.remove();
+    const ov=document.createElement('div');ov.id='esprit-ov';
+    ov.style.cssText='position:fixed;inset:0;background:rgba(14,45,87,.45);z-index:10050;display:flex;align-items:center;justify-content:center;padding:16px';
+    const lab='display:block;font-size:12px;font-weight:700;color:var(--text-muted);margin:10px 0 4px';
+    const ta='width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--border);border-radius:6px;font-size:13px;font-family:var(--font-body);resize:vertical';
+    ov.innerHTML=`<div style="background:#fff;border-radius:12px;max-width:560px;width:100%;padding:20px 22px;box-shadow:0 20px 60px rgba(0,0,0,.3)">
+      <div style="font-size:16px;font-weight:800;color:var(--navy)">✦ État d'esprit de la semaine</div>
+      <div style="font-size:12px;color:var(--text-muted);margin-top:2px">Visible par les vendeurs (dashboard) et les magasiniers (portail Scan). Remplace la phrase actuelle.</div>
+      <label style="${lab}">Phrase principale *</label><textarea id="esprit-ph" rows="2" maxlength="250" style="${ta};font-weight:700">${_annEsc(t0.phrase)}</textarea>
+      <label style="${lab}">Message associé (facultatif — s'affiche au clic sur la phrase)</label><textarea id="esprit-me" rows="4" style="${ta}">${_annEsc(t0.message)}</textarea>
+      <div id="esprit-err" style="color:#b91c1c;font-size:12px;margin-top:6px"></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
+        <button class="btn" id="esprit-annul" style="height:32px">Annuler</button>
+        <button class="btn navy" id="esprit-ok" style="height:32px">✦ Publier</button>
+      </div></div>`;
+    document.body.appendChild(ov);
+    const fermer=r=>{ov.remove();resolve(r);};
+    ov.querySelector('#esprit-annul').onclick=()=>fermer(null);
+    ov.addEventListener('click',e=>{if(e.target===ov)fermer(null);});
+    ov.querySelector('#esprit-ok').onclick=()=>{
+      const ph=ov.querySelector('#esprit-ph').value.replace(/^[\s«"“]+|[\s»"”]+$/g,'').trim(),me=ov.querySelector('#esprit-me').value.trim();
+      if(!ph){ov.querySelector('#esprit-err').textContent='Colle la phrase principale.';return;}
+      fermer({phrase:ph,message:me});
+    };
+    setTimeout(()=>ov.querySelector('#esprit-ph').focus(),50);
+  });
+  if(!v)return;
+  const corps={Title:v.phrase.slice(0,250),Message:v.message?`${v.phrase}\n\n${v.message}`:v.phrase,Auteur:vendeurConnecte()||sessionStorage.getItem('user_name')||'—'};
+  if(!(DATA.annColsManquantes||[]).includes('Type_Annonce'))corps.Type_Annonce='Esprit';
+  else{toast('🔴 Colonne Type_Annonce absente de la liste Annonces','ko');return;}
+  if(!(DATA.annColsManquantes||[]).includes('Source'))corps.Source='Bureau';
+  try{
+    const created=await spPost('sites/BondeCommande','Annonces',corps);
+    DATA.esprit=[{...corps,ID:created?.ID??created?.Id??Date.now(),Created:new Date().toISOString()},...(DATA.esprit||[])];
+    renderEsprit();
+    toast('✦ État d\'esprit de la semaine publié (vendeurs + magasin)','ok');
+  }catch(e){toast('🔴 Impossible de publier la phrase : '+e.message,'ko');}
 }
 // Fenêtre de saisie (création ou modification)
 function annFenetre(a){
@@ -2194,7 +2261,7 @@ async function loadAll(){
     const clientMap={};
     clients.forEach(c=>{if(c.ID&&c.Title)clientMap[c.ID]=c.Title;});
 
-    DATA={suivi,lignes,dbc,devis,clients:clientMap,chantiers:chantiers||[],catalogue:catalogue||[],sessionsScan:sessionsScan||[],lignesScan:lignesScan||[],annonces:annonces||[],regles:(DATA&&DATA.regles)||[],prevenances:(DATA&&DATA.prevenances)||[]};
+    DATA={suivi,lignes,dbc,devis,clients:clientMap,chantiers:chantiers||[],catalogue:catalogue||[],sessionsScan:sessionsScan||[],lignesScan:lignesScan||[],annonces:(annonces||[]).filter(x=>f(x,'Type_Annonce')!=='Esprit'),esprit:(annonces||[]).filter(x=>f(x,'Type_Annonce')==='Esprit'),regles:(DATA&&DATA.regles)||[],prevenances:(DATA&&DATA.prevenances)||[]};
     DATA.achats=await _achatsP;
     try{majBadgeStockImage();}catch(e){console.warn('[Stock Image] badge',e);}
     Promise.resolve(bliCharger()).then(()=>dviCharger());   // BL en attente de facturation puis devis Image (exports Image) — sans bloquer le chargement
