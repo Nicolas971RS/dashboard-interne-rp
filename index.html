@@ -1680,6 +1680,7 @@ function f(item,...keys){for(const k of keys){if(item[k]!==undefined&&item[k]!==
 
 // Get État facturation — tries all possible internal name forms
 function getEtatFact(item){
+  if(estAccordCadre(item))return 'Accord-cadre';
   return f(item,
     '_x00c9_tatfacturation',
     'OData__x00c9_tatfacturation',
@@ -1722,6 +1723,7 @@ function bStatut(s){
   return `<span class="b ${m[s]||'ann'}">${s||'—'}</span>`;
 }
 function bFact(s){
+  if(s==='Accord-cadre')return `<span class="b ann">🤝 Accord-cadre</span>`;
   const m={'Non Facturé':'nf','Partiellement facturé':'pf','Entièrement facturé':'ef'};
   return `<span class="b ${m[s]||'nf'}">${s||'Non Facturé'}</span>`;
 }
@@ -2501,7 +2503,7 @@ function renderTousRecu(){
       <td class="ref">${numBC}${scBadge(i)}</td><td class="cname">${client}</td>
       <td style="font-size:12px;color:var(--text-secondary)">${chantier}</td>
       <td class="mono">${bl}</td>
-      <td>${fcPillHtml(fcVal)}</td>
+      <td>${fcPillHtml(fcVal,i)}</td>
       <td class="amt" style="font-size:11.5px">${montantFmt}</td>
       <td class="mono">${fmtDate(dateRec)}</td>
       <td>${vendeur}</td>
@@ -2744,7 +2746,7 @@ function bcRacine(titre){return String(titre||'').trim().replace(/-[A-Za-z](-[A-
 // SharePoint si la colonne Exclure_Suivi existe, sinon repli local sur ce poste.
 let _colExclureSuivi=null;
 const _ignoresLocaux=()=>{try{return JSON.parse(localStorage.getItem('rp_bc_ignores')||'[]');}catch(e){return[];}};
-const estIgnore=i=>f(i,'Exclure_Suivi')===true||f(i,'Exclure_Suivi')==='Oui'||f(i,'Exclure_Suivi')==='1'||_ignoresLocaux().includes(i.ID);
+const estIgnore=i=>estAccordCadre(i)||f(i,'Exclure_Suivi')===true||f(i,'Exclure_Suivi')==='Oui'||f(i,'Exclure_Suivi')==='1'||_ignoresLocaux().includes(i.ID);
 
 // 🟠 BLOC 2 — BC incomplet : il manque le n°, le client ou le montant
 let _colBCComplete=null; // colonne BC_Complete_Sans_Montant : null=inconnu
@@ -4085,7 +4087,7 @@ async function supprimerPJ(itemId,fileName,rowIdx){
 // transfère le N° réel, les pièces jointes et le courriel, puis on supprime la
 // fiche arrivée par e-mail.
 function bcProvisoiresOuverts(){
-  return (DATA.suivi||[]).filter(b=>estBCProvisoire(b)&&!/annul/i.test(String(f(b,'Statut')||'')));
+  return (DATA.suivi||[]).filter(b=>estBCProvisoire(b)&&!estAccordCadre(b)&&!/annul/i.test(String(f(b,'Statut')||'')));
 }
 function blocRattacherProvisoire(nouveau,clientNom){
   const prov=bcProvisoiresOuverts().filter(b=>b.ID!==nouveau.ID);
@@ -4174,6 +4176,7 @@ async function openCompleterBC(id){
       Arrivé le ${fmtDate(dateArrivee(i))}${email?` · <span style="font-family:var(--font-mono);font-size:11px">${email}</span>`:''}
     </div>
     <div id="c-pj" style="margin-bottom:10px;font-size:12px;color:var(--text-muted)">📎 Recherche du document joint...</div>
+    ${blocLierCadre(i,clientAct||(sug?sug.nom:''))}
     ${blocRattacherProvisoire(i,clientAct||(sug?sug.nom:''))}
     ${(()=>{
       // Le corps du courriel est souvent le seul moyen de savoir s'il s'agit d'un
@@ -5473,7 +5476,8 @@ function bcRow(i,showAction=true){
 }
 
 // ═══ RENDER ALL ═══
-function fcPillHtml(fcVal){
+function fcPillHtml(fcVal,item){
+  if(item&&estAccordCadre(item))return`<span onclick="event.stopPropagation();openAccordCadre(${item.ID})" style="cursor:pointer;display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;padding:2px 8px;border-radius:10px;background:var(--grey-xlight);color:var(--navy)">🤝 Accord-cadre</span>`;
   if(fcVal&&fcVal.trim()&&fcVal!=='—')
     return`<span style="display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;padding:2px 8px;border-radius:10px;background:var(--green-light);color:var(--green)">✅ ${fcVal}</span>`;
   return`<span style="display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;padding:2px 8px;border-radius:10px;background:var(--red-light);color:var(--red)">❌ FC manquant</span>`;
@@ -5515,7 +5519,7 @@ function renderAFacturer(){
       <td>${agePillHtml(dateRec,'Facturer')}</td>
       <td class="ref">${numBC}${scBadge(i)}</td><td class="cname">${client}</td>
       <td class="mono">${bl}</td>
-      <td>${fcPillHtml(fcVal)}</td>
+      <td>${fcPillHtml(fcVal,i)}</td>
       <td class="amt" style="font-size:11.5px">${montantFmt}</td>
       <td class="mono">${fmtDate(dateRec)}</td>
       <td>${vendeur}</td>
@@ -5631,7 +5635,7 @@ function renderBLManquant(){
           :` <span title="Article en commande — arrivage attendu le ${fmtDate(arr)}${getBCFrs(i)?' · BC fournisseur '+_escD(getBCFrs(i)):''}" style="font-size:11px">📦</span>`;
       })()}</td><td class="cname">${client}</td>
       <td style="font-size:12px;color:var(--text-secondary)">${chantier}</td>
-      <td>${fcPillHtml(fcVal)}</td>
+      <td>${fcPillHtml(fcVal,i)}</td>
       <td class="amt" style="font-size:11.5px">${montantFmt}</td>
       <td class="mono">${fmtDate(dateRec)}</td>
       <td>${vendeur}</td>
@@ -5706,7 +5710,7 @@ function renderHistorique(){
       })()}</td><td class="cname">${client}</td>
       <td style="font-size:12px;color:var(--text-secondary)">${chantier}</td>
       <td class="mono">${numBL}</td>
-      <td>${fcPillHtml(numFC!=='—'?numFC:'')}</td>
+      <td>${fcPillHtml(numFC!=='—'?numFC:'',i)}</td>
       <td class="amt" style="font-size:11.5px">${montantFmt}</td>
       <td class="mono">${fmtDate(f(i,'Dateder_x00e9_ception'))}</td>
       <td>${vendeur}</td><td>${bStatut(s)}</td>
@@ -7239,8 +7243,8 @@ function renderAll(){
     return`<tr class="rr" data-bc-id="${i.ID}">
       <td class="ref">${numBC}${scBadge(i)}</td><td class="cname">${client==='—'?'<span style="background:var(--amber-light);color:var(--amber);font-weight:700;padding:2px 9px;border-radius:10px;font-size:11.5px;white-space:nowrap">⚠️ À compléter</span>':client}</td>
       <td style="font-size:12px;color:var(--text-secondary)">${chantier}</td>
-      <td class="mono">${bl!=='—'?bl:'<span style="color:var(--red);font-weight:600">❌ Manquant</span>'}</td>
-      <td>${fcPillHtml(fcVal)}</td>
+      <td class="mono">${bl!=='—'?bl:estAccordCadre(i)?'<span style="color:var(--text-muted)">—</span>':'<span style="color:var(--red);font-weight:600">❌ Manquant</span>'}</td>
+      <td>${fcPillHtml(fcVal,i)}</td>
       <td class="amt" style="font-size:11.5px">${montantFmt}</td>
       <td>${vendeur}</td>
       <td>${bFact(ef)}</td>
@@ -7343,7 +7347,7 @@ function renderSuiviEnCours(){renderHistorique();renderBLManquant();
       <td class="ref">${numBC}${scBadge(i)}</td><td class="cname">${client}</td>
       <td style="font-size:12px;color:var(--text-secondary)">${chantier}</td>
       <td class="mono" style="color:var(--blue-mid);font-size:11px">${numDev}</td>
-      <td>${fcPillHtml(f(i,nFCKey())||'')}</td>
+      <td>${fcPillHtml(f(i,nFCKey())||'',i)}</td>
       <td class="amt" style="font-size:11.5px">${montantFmt}</td>
       <td class="mono" style="${etaColor}">${fmtDate(dateLiv)}</td>
       <td>${vendeur}</td><td>${bStatut(s)}</td>
@@ -8021,6 +8025,9 @@ function ralSuggestBC(){
   box.style.display='flex';
   box.innerHTML='<span style="font-size:11px;color:rgba(255,255,255,.6);align-self:center">Dossiers BC :</span>'+res.map(({r,d})=>{
     const nom=f(d.root||{},'Title')||r;
+    if(d.root&&estAccordCadre(d.root))return`<button type="button" onclick="openAccordCadre(${d.root.ID})" style="background:#fff;border:none;border-left:4px solid var(--teal);border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12px;text-align:left;font-family:inherit;line-height:1.3">
+      <strong style="font-family:var(--font-mono)">${_escD(nom)}</strong> <span style="color:var(--text-muted)">${_escD(getClient(d.root))}</span><br>
+      <span style="color:var(--teal);font-weight:700;font-size:11px">🤝 Accord-cadre · voir les quantités</span></button>`;
     if(!d.lignes.length)return`<button type="button" onclick="openReconstituerBC('${_escD(nom).replace(/'/g,"\\'")}')" title="Aucune ligne article : reconstituer le suivi à partir du devis et des BL" style="background:#fff;border:none;border-left:4px solid #64748b;border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12px;text-align:left;font-family:inherit;line-height:1.3">
       <strong style="font-family:var(--font-mono)">${_escD(nom)}</strong> <span style="color:var(--text-muted)">${_escD(getClient(d.root))}</span><br>
       <span style="color:#64748b;font-weight:700;font-size:11px">Aucun suivi</span> <span style="color:var(--blue);font-size:11px;font-weight:700">· 🧩 Reconstituer</span>
@@ -8055,6 +8062,7 @@ async function nettoyerDoublonsBC(bcId){
   setTimeout(()=>loadAll(),1200);
 }
 function openDossierBC(racine,silencieux){
+  {const _r=dossierResume(racine).root;if(_r&&estAccordCadre(_r)){if(!silencieux)openAccordCadre(_r.ID);return;}}
   const host=document.getElementById('ral-dossier');
   if(!host)return;
   const d=dossierResume(racine);
@@ -8152,6 +8160,7 @@ function openDossierBC(racine,silencieux){
       <div style="display:flex;gap:6px">
         ${d.root&&lignesRALduBC(d.root).length?`<button class="btn" style="height:28px;font-size:12px" onclick="imprimerResteBC(${d.root.ID})">🖨️ Imprimer le reste</button>${sessionPrepBC(d.root)?'':`<button class="btn" style="height:28px;font-size:12px;background:#d97706;color:#fff;border-color:#d97706" onclick="faireBCPreparer(${d.root.ID})">📦 Faire préparer le reste</button>`}`:''}
         ${d.root?`<button class="btn" style="height:28px;font-size:12px;color:#047857;border-color:#6ee7b7" onclick="openSuiviClient(${d.root.ID})">📞 Suivi client</button><button class="btn navy" style="height:28px;font-size:12px" onclick="openBCPanel(${d.root.ID})">Fiche BC</button>`:''}
+        ${(()=>{const c=d.root&&cadrePourDevis(f(d.root,'N_x00b0_Devis'));return c&&c!==d.root?`<button class="btn" style="height:28px;font-size:12px" onclick="openAccordCadre(${c.ID})">🤝 Accord-cadre ${_escD(cadreDevis(c))}</button>`:'';})()}
         ${d.root?`<button class="btn" style="height:28px;font-size:12px" title="Recalculer commandé / livré à partir du devis et des BL en PDF" onclick="openReconstituerBC('${_escD(titreRoot).replace(/'/g,"\\'")}')">🧩 Reconstituer</button>`:''}
         <button class="btn" style="height:28px;font-size:12px" onclick="fermerDossierBC()">✕ Fermer</button>
       </div>
@@ -8411,6 +8420,206 @@ async function rcEnregistrer(){
   const host=document.getElementById('ral-dossier');
   if(host){host.dataset.racine=_rc.racine;host.style.display='block';host.innerHTML='<div style="padding:14px;font-size:13px">⏳ Mise à jour du dossier…</div>';}
   return `Suivi reconstitué : ${ecrits} ligne${ecrits>1?'s':''} sur ${_rc.racine}`;
+}
+
+// ═══ 🤝 ACCORD-CADRE (devis accepté sur lequel le client passe plusieurs BC) ═══
+// Le BC « enveloppe » (souvent « BPA - <n° devis> ») porte le marqueur
+// « [ACCORD-CADRE devis <n°>] » dans Remarques et, en pièce jointe,
+// Accord_cadre_<n°>.json = lignes du devis (réf, désignation, quantité, prix net).
+// Ses lignes ne vont PAS dans Lignes_BC : sinon tout le devis compterait comme
+// « reste à livrer ». Les BC du client restent des BC normaux ; ils sont rattachés
+// par leur N° Devis. Le dashboard additionne leurs lignes (commandé / livré) et
+// avertit (sans bloquer) quand un BC dépasse ce qui reste sur le devis.
+const _ACC_RE=/\[ACCORD-CADRE(?:\s+devis\s+([\w-]+))?\]/i;
+function estAccordCadre(i){return !!i&&_ACC_RE.test(String(f(i,'Remarques')||''));}
+const _numDevis=s=>(String(s||'').match(/\d{6}/)||[])[0]||'';
+function cadreDevis(i){const m=String(f(i,'Remarques')||'').match(_ACC_RE);return _numDevis(m&&m[1])||_numDevis(f(i,'N_x00b0_Devis'));}
+function accordsCadres(){return (DATA.suivi||[]).filter(b=>estAccordCadre(b)&&!/annul/i.test(getStatut(b)));}
+function cadrePourDevis(num){const n=_numDevis(num);return n?accordsCadres().find(b=>cadreDevis(b)===n)||null:null;}
+// BC du client rattachés (BC d'origine seulement : les BC partiels -A… sont repris via leur racine)
+function bcsDuCadre(cadre){
+  const n=cadreDevis(cadre);if(!n)return[];
+  return (DATA.suivi||[]).filter(b=>b.ID!==cadre.ID&&!estAccordCadre(b)&&!/annul/i.test(getStatut(b))
+    &&_numDevis(f(b,'N_x00b0_Devis'))===n&&bcRacine(f(b,'Title'))===String(f(b,'Title')||'').trim());
+}
+const _cadreCache={};
+async function chargerCadre(cadre,force){
+  if(!force&&_cadreCache[cadre.ID])return _cadreCache[cadre.ID];
+  const pjs=await getAttachments('sites/RseauxPlus','Suivi_BC',cadre.ID)||[];
+  const a=pjs.filter(x=>/^Accord_cadre_.*\.json$/i.test(x.FileName||'')).sort((x,y)=>String(y.FileName).localeCompare(String(x.FileName)))[0];
+  if(!a)return null;
+  const buf=await lirePieceJointe('sites/RseauxPlus','Suivi_BC',cadre.ID,a);
+  const d=JSON.parse(new TextDecoder().decode(buf));
+  _cadreCache[cadre.ID]=d;return d;
+}
+// Consommation : accordé (devis) / commandé et livré (lignes des BC rattachés)
+function consoCadre(cadre,data,exclureId){
+  const art=new Map(),hors=new Map();
+  (data.lignes||[]).forEach(l=>{const k=_rcRef(l.ref);const x=art.get(k);if(x)x.qte+=l.qte;else art.set(k,{...l,cmd:0,liv:0,bcs:[]});});
+  const bcs=bcsDuCadre(cadre).filter(b=>b.ID!==exclureId);
+  bcs.forEach(b=>{
+    dossierResume(f(b,'Title')).lignes.forEach(l=>{
+      const r=_rcRef(f(l,'R_x00e9_f_x00e9_rence'));if(!r)return;
+      const c=Number(f(l,'Quantit_x00e9_command_x00e9_e')||0),lv=Number(f(l,'Quantit_x00e9_livr_x00e9_e')||0);
+      let t=art.get(r)||hors.get(r);
+      if(!t){t={ref:f(l,'R_x00e9_f_x00e9_rence'),des:f(l,'Produit_x002f_D_x00e9_signation')||'',qte:0,pu:null,cmd:0,liv:0,bcs:[]};hors.set(r,t);}
+      t.cmd+=c;t.liv+=lv;const e=t.bcs.find(x=>x.bc===f(b,'Title'));if(e)e.q+=c;else t.bcs.push({bc:f(b,'Title'),q:c});
+    });
+  });
+  return{art:[...art.values()],hors:[...hors.values()],bcs};
+}
+const _eur=v=>v==null?'—':Number(v).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})+' €';
+async function openAccordCadre(id){
+  const cadre=(DATA.suivi||[]).find(x=>x.ID===id);if(!cadre)return;
+  openModal('🤝 Accord-cadre — devis '+cadreDevis(cadre),'<div style="padding:20px;font-size:13px">⏳ Chargement de l’accord-cadre…</div>',null);
+  const box=document.querySelector('#modal-ov .modal-box');if(box)box.style.width='1150px';
+  document.getElementById('modal-submit').style.display='none';
+  let d=null;try{d=await chargerCadre(cadre,true);}catch(e){console.warn('[cadre]',e);}
+  const body=document.getElementById('modal-body');
+  if(!d){body.innerHTML=`<div style="font-size:13px">Lignes du devis introuvables sur ce BC. <button class="btn navy" onclick="openTransformerCadre(${id})">📄 Déposer le devis</button></div><div class="modal-msg" id="modal-msg"></div>`;return;}
+  const c=consoCadre(cadre,d);
+  const tot=c.art.reduce((t,a)=>({acc:t.acc+(a.pu||0)*a.qte,cmd:t.cmd+(a.pu||0)*Math.min(a.cmd,a.qte),liv:t.liv+(a.pu||0)*Math.min(a.liv,a.qte)}),{acc:0,cmd:0,liv:0});
+  const pct=tot.acc?Math.round(tot.cmd/tot.acc*100):0;
+  const chip=(t,bg,fg)=>`<span style="display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:700;background:${bg};color:${fg};white-space:nowrap">${t}</span>`;
+  const etat=a=>{const r=a.qte-a.cmd;
+    if(a.cmd>a.qte)return chip('⚠️ dépassé de '+(a.cmd-a.qte),'var(--red-light)','var(--red)');
+    if(r===0)return chip('✅ tout commandé','var(--green-light)','var(--green)');
+    if(a.cmd>0)return chip('reste '+r,'var(--amber-light)','var(--amber)');
+    return chip('pas encore commandé','var(--grey-xlight)','var(--text-muted)');};
+  const ligne=a=>`<tr><td class="mono">${_escD(a.ref)}</td><td style="font-size:12px">${_escD(a.des)}</td>
+    <td style="text-align:right">${a.pu!=null?_eur(a.pu):'—'}</td><td style="text-align:right;font-weight:700">${a.qte||'—'}</td>
+    <td style="text-align:right">${a.cmd}</td><td style="text-align:right;color:var(--green)">${a.liv}</td>
+    <td style="text-align:right;font-weight:700;color:${a.qte-a.cmd>0?'var(--navy)':'var(--text-muted)'}">${a.qte?Math.max(0,a.qte-a.cmd):'—'}</td>
+    <td>${a.qte?etat(a):chip('hors devis','var(--red-light)','var(--red)')}</td>
+    <td style="font-size:11px" class="mono">${a.bcs.map(x=>_escD(x.bc)+' ('+x.q+')').join(' · ')||'—'}</td></tr>`;
+  const k=(lbl,val,sub)=>`<div style="flex:1;min-width:150px;border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px 12px"><div style="font-size:10.5px;text-transform:uppercase;color:var(--text-muted)">${lbl}</div><div style="font-size:18px;font-weight:800;color:var(--navy)">${val}</div>${sub?`<div style="font-size:11px;color:var(--text-muted)">${sub}</div>`:''}</div>`;
+  body.innerHTML=`
+    <div style="font-size:12.5px;color:var(--text-secondary);margin-bottom:10px"><strong>${_escD(getClient(cadre)||d.client||'')}</strong> · ${_escD(f(cadre,'Title'))} · devis <strong>${_escD(d.devis)}</strong>${d.objet?' · '+_escD(d.objet):''} · vendeur ${_escD(f(cadre,'Vendeurencharge')||'—')}<br>
+      Les BC du client sont rattachés par leur <strong>N° Devis = ${_escD(d.devis)}</strong>. Quantités et prix du devis : dépassement signalé dans Traiter, jamais bloqué.</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+      ${k('Accordé (devis)',_eur(tot.acc),c.art.length+' articles')}
+      ${k('Commandé',_eur(tot.cmd),pct+' % de l’accord · '+c.bcs.length+' BC')}
+      ${k('Livré',_eur(tot.liv),'')}
+      ${k('Reste à commander',_eur(tot.acc-tot.cmd),'')}
+    </div>
+    <div style="height:8px;background:var(--grey-xlight);border-radius:4px;margin-bottom:12px;overflow:hidden"><div style="height:100%;width:${Math.min(100,pct)}%;background:var(--teal)"></div></div>
+    <div class="tc" style="max-height:48vh;overflow:auto"><table style="min-width:0"><thead><tr><th>Réf.</th><th>Désignation</th><th>Prix devis</th><th>Accordé</th><th>Commandé</th><th>Livré</th><th>Reste à cder</th><th>État</th><th>BC</th></tr></thead>
+      <tbody>${c.art.map(ligne).join('')}${c.hors.length?`<tr><td colspan="9" style="background:var(--red-light);color:var(--red);font-weight:700;font-size:12px">Commandé hors devis (prix du devis non applicable)</td></tr>`+c.hors.map(ligne).join(''):''}</tbody></table></div>
+    <h3 style="font-size:13px;margin:12px 0 6px">📦 BC rattachés (${c.bcs.length})</h3>
+    <div style="display:flex;flex-wrap:wrap;gap:6px">${c.bcs.map(b=>`<button class="btn" style="height:28px;font-size:12px" onclick="closeModal();openBCPanel(${b.ID})">${_escD(f(b,'Title'))} · ${_escD(getStatut(b))}</button>`).join('')||'<span style="font-size:12px;color:var(--text-muted)">Aucun pour l’instant : saisis N° Devis = '+_escD(d.devis)+' sur les BC du client (Traiter ou Compléter le BC).</span>'}</div>
+    <div style="display:flex;gap:6px;justify-content:flex-end;margin-top:14px">
+      <button class="btn" style="height:28px;font-size:12px" onclick="openTransformerCadre(${id})">📄 Remplacer le devis</button>
+      <button class="btn" style="height:28px;font-size:12px" onclick="retirerAccordCadre(${id})">Retirer l’accord-cadre</button>
+    </div><div class="modal-msg" id="modal-msg"></div>`;
+}
+function openTransformerCadre(id){
+  const bc=(DATA.suivi||[]).find(x=>x.ID===id);if(!bc)return;
+  const devDef=cadreDevis(bc)||_numDevis(f(bc,'Title'));
+  window._cadreLu=null;
+  openModal('🤝 Accord-cadre — '+(f(bc,'Title')||''),`
+    <div style="font-size:12.5px;color:var(--text-secondary);line-height:1.55;margin-bottom:10px">
+      Le devis accepté devient une <strong>enveloppe</strong> : le client passera plusieurs BC qui puisent dans ses quantités, à ses prix.
+      Ce BC ne sera plus suivi comme une commande (pas de BL ni de FC attendus). Chaque BC du client reste un BC normal, avec <strong>N° Devis = n° de ce devis</strong>.</div>
+    <div class="fg"><label>N° du devis</label><input id="cad-num" value="${_escD(devDef)}" style="font-family:var(--font-mono);width:160px"></div>
+    <div class="fg"><label>Devis accepté (PDF, même scanné / bon pour accord)</label><input type="file" id="cad-pdf" accept=".pdf" onchange="cadreLireDevis(this.files[0])"><div id="cad-info" style="font-size:12px;margin-top:4px"></div></div>
+    <div id="cad-res"></div>`,async()=>{
+      const num=_numDevis(document.getElementById('cad-num').value);
+      if(!num)throw new Error('N° de devis (6 chiffres) obligatoire.');
+      const lu=window._cadreLu;if(!lu||!lu.lignes.length)throw new Error('Dépose le PDF du devis.');
+      const autre=cadrePourDevis(num);if(autre&&autre.ID!==id)throw new Error('Le devis '+num+' est déjà l’accord-cadre de '+f(autre,'Title')+'.');
+      const data={devis:num,client:getClient(bc)||'',objet:lu.objet||'',cree:new Date().toISOString(),source:lu.nom,totalNet:lu.totalNet,
+        lignes:lu.lignes.map(l=>({ref:l.ref,des:l.des,qte:l.qte,pu:l.pu}))};
+      const nom=`Accord_cadre_${num}_${new Date().toISOString().slice(0,19).replace(/\D/g,'')}.json`;
+      await spAddAttachment('sites/RseauxPlus','Suivi_BC',id,nom,new TextEncoder().encode(JSON.stringify(data,null,1)).buffer);
+      const rem=String(f(bc,'Remarques')||'').replace(/\s*\[ACCORD-CADRE[^\]]*\]/gi,'');
+      const corps={Remarques:`[ACCORD-CADRE devis ${num}]`+(rem?' '+rem:'')};
+      if(!_numDevis(f(bc,'N_x00b0_Devis')))corps.N_x00b0_Devis=num;
+      await spPatch('sites/RseauxPlus','Suivi_BC',id,corps);Object.assign(bc,corps);
+      _cadreCache[id]=data;
+      setTimeout(()=>openAccordCadre(id),2300); // après la fermeture automatique du formulaire
+      return `Accord-cadre enregistré : ${data.lignes.length} articles du devis ${num}`;
+    });
+}
+async function cadreLireDevis(file){
+  const info=document.getElementById('cad-info'),res=document.getElementById('cad-res');if(!file)return;
+  info.textContent='⏳ Lecture du devis (un scan prend jusqu’à une minute)…';res.innerHTML='';
+  try{
+    const r=await lireDevisPDF(await file.arrayBuffer(),m=>{info.textContent='⏳ '+m;});
+    const m=new Map();
+    r.lignes.forEach(l=>{const k=_rcRef(l.brut);const x=m.get(k);if(x)x.qte+=l.qte;else m.set(k,{ref:String(l.brut).trim().toUpperCase(),des:l.des,qte:l.qte,pu:l.pu});});
+    if(!m.size)throw new Error('aucune ligne de devis lue : est-ce bien le PDF du devis ?');
+    const num=(String(r.texte||'').match(/(?<!\d)(7\d{5})(?!\d)/)||[])[1]||'';
+    if(num&&!_numDevis(document.getElementById('cad-num').value))document.getElementById('cad-num').value=num;
+    const objet=((String(r.texte||'').match(/Objet\s*:?\s*([^\n]+)/i)||[])[1]||'').trim().slice(0,80);
+    const lignes=[...m.values()];
+    window._cadreLu={nom:file.name,lignes,totalNet:r.totalNet,objet};
+    const som=lignes.reduce((t,l)=>t+(l.pu||0)*l.qte,0);
+    const ecart=r.totalNet!=null&&Math.abs(som-r.totalNet)>1;
+    const sansPrix=lignes.filter(l=>l.pu==null).length;
+    info.innerHTML=`✅ ${lignes.length} articles lus${num?' — devis '+num:''} · total ${_eur(som)}${r.totalNet!=null?` (devis : ${_eur(r.totalNet)})`:''}${r.methode==='ocr'?' · scan : vérifie les quantités':''}`
+      +(ecart||sansPrix?`<br><span style="color:var(--red)">⚠️ ${sansPrix?sansPrix+' ligne(s) sans prix lisible. ':''}${ecart?'Le total lu ne correspond pas au total du devis : une ligne a peut-être été mal lue.':''}</span>`:'');
+    res.innerHTML=`<div class="tc" style="max-height:40vh;overflow:auto"><table style="min-width:0"><thead><tr><th>Réf.</th><th>Désignation</th><th>Qté</th><th>Prix net</th><th>Montant</th></tr></thead><tbody>${
+      lignes.map(l=>`<tr><td class="mono">${_escD(l.ref)}</td><td style="font-size:12px">${_escD(l.des)}</td><td style="text-align:right">${l.qte}</td><td style="text-align:right">${l.pu!=null?_eur(l.pu):'<span style="color:var(--red)">?</span>'}</td><td style="text-align:right">${l.pu!=null?_eur(l.pu*l.qte):'—'}</td></tr>`).join('')}</tbody></table></div>`;
+  }catch(e){window._cadreLu=null;info.innerHTML='<span style="color:var(--red)">❌ '+_escD(e&&e.message||String(e))+'</span>';}
+}
+async function retirerAccordCadre(id){
+  const bc=(DATA.suivi||[]).find(x=>x.ID===id);if(!bc)return;
+  if(!await showConfirm('Retirer l’accord-cadre',`${_escD(f(bc,'Title'))} redevient un BC normal (le fichier du devis reste en pièce jointe).`,'Retirer','submit'))return;
+  const corps={Remarques:String(f(bc,'Remarques')||'').replace(/\s*\[ACCORD-CADRE[^\]]*\]\s*/gi,' ').trim()||null};
+  try{await spPatch('sites/RseauxPlus','Suivi_BC',id,corps);Object.assign(bc,corps);closeModal();toast('Accord-cadre retiré');renderAll();}
+  catch(e){toast('🔴 '+e.message,'ko');}
+}
+// Bandeau dans le panneau d'un BC
+function blocCadrePanel(item){
+  if(estAccordCadre(item))return`<div style="background:var(--teal-light,#e6f6f5);border:1px solid var(--teal);border-left:4px solid var(--teal);border-radius:var(--radius-sm);padding:9px 12px;margin-bottom:12px;font-size:12.5px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+    <span>🤝 <strong>Accord-cadre</strong> du devis ${_escD(cadreDevis(item))} : ${bcsDuCadre(item).length} BC client rattaché(s). Pas de BL ni de FC sur ce BC.</span>
+    <button class="btn navy" style="height:28px;font-size:12px" onclick="openAccordCadre(${item.ID})">Voir les quantités</button></div>`;
+  const cad=cadrePourDevis(f(item,'N_x00b0_Devis'));
+  if(cad)return`<div style="background:var(--grey-xlight);border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px 12px;margin-bottom:12px;font-size:12.5px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+    <span>🤝 BC rattaché à l'accord-cadre <strong>${_escD(f(cad,'Title'))}</strong> (devis ${_escD(cadreDevis(cad))}).</span>
+    <button class="btn" style="height:28px;font-size:12px" onclick="openAccordCadre(${cad.ID})">Voir ce qui reste sur le devis</button></div>`;
+  const sansSuite=!String(f(item,'N_x00b0_BL')||'').trim()&&!(DATA.lignes||[]).some(l=>l.BCId===item.ID||parseInt(l.BCId)===item.ID);
+  if(sansSuite&&(/^\s*BPA\b/i.test(f(item,'Title')||'')||_numDevis(f(item,'N_x00b0_Devis'))))
+    return`<div style="text-align:right;margin-bottom:8px"><button class="btn" style="height:26px;font-size:11.5px" title="Le client va passer plusieurs BC sur ce devis" onclick="openTransformerCadre(${item.ID})">🤝 Faire de ce BC un accord-cadre</button></div>`;
+  return'';
+}
+// « Compléter le BC » : lier le BC reçu à un accord-cadre du même client
+function blocLierCadre(nouveau,clientNom){
+  if(estAccordCadre(nouveau)||cadrePourDevis(f(nouveau,'N_x00b0_Devis')))return'';
+  const cn=_normTxt(clientNom||getClient(nouveau)||'');
+  const l=accordsCadres().filter(b=>!cn||_normTxt(getClient(b))===cn);
+  if(!l.length)return'';
+  return`<div style="background:var(--grey-xlight);border:1px solid var(--border);border-left:4px solid var(--teal);border-radius:var(--radius-sm);padding:9px 12px;margin-bottom:12px;font-size:12.5px">
+    <div style="font-weight:700;margin-bottom:4px">🤝 Ce BC est-il passé sur un accord-cadre ?</div>
+    ${l.map(b=>`<div style="display:flex;gap:8px;align-items:center;margin-top:4px"><span class="mono">${_escD(f(b,'Title'))}</span><span style="flex:1">${_escD(getClient(b)||'')} · devis ${_escD(cadreDevis(b))}</span>
+      <button type="button" class="btn" style="height:26px;font-size:12px" onclick="lierAuCadre(${nouveau.ID},${b.ID},this)">🔗 Lier (N° Devis = ${_escD(cadreDevis(b))})</button></div>`).join('')}
+  </div>`;
+}
+async function lierAuCadre(bcId,cadreId,btn){
+  const bc=(DATA.suivi||[]).find(x=>x.ID===bcId),cad=(DATA.suivi||[]).find(x=>x.ID===cadreId);if(!bc||!cad)return;
+  try{const corps={N_x00b0_Devis:cadreDevis(cad)};await spPatch('sites/RseauxPlus','Suivi_BC',bcId,corps);Object.assign(bc,corps);
+    const el=document.getElementById('m-numdevis');if(el)el.value=corps.N_x00b0_Devis;
+    if(btn){btn.textContent='✅ Lié';btn.disabled=true;}toast('🔗 BC lié à l’accord-cadre '+f(cad,'Title'));}
+  catch(e){toast('🔴 '+e.message,'ko');}
+}
+// Traiter : avertissement (jamais bloquant) si le BC dépasse ce qui reste sur le devis
+async function verifierCadreTraiter(item,numDevis,rows){
+  if(estAccordCadre(item))return true;
+  const cad=cadrePourDevis(numDevis);if(!cad||cad.ID===item.ID)return true;
+  let d=null;try{d=await chargerCadre(cad);}catch(e){return true;}
+  if(!d)return true;
+  const c=consoCadre(cad,d,item.ID);
+  const idx=new Map(c.art.map(a=>[_rcRef(a.ref),a]));
+  const q=new Map();rows.forEach(r=>{if(r.ref&&r.qte>0)q.set(_rcRef(r.ref),(q.get(_rcRef(r.ref))||0)+r.qte);});
+  const al=[];
+  q.forEach((qc,ref)=>{
+    const a=idx.get(ref);
+    if(!a){al.push(`<span class="mono">${_escD(ref)}</span> ×${qc} : <strong>absent du devis</strong> (prix du devis non applicable)`);return;}
+    const reste=a.qte-a.cmd;
+    if(qc>reste)al.push(`<span class="mono">${_escD(ref)}</span> ${_escD(a.des)} : ${qc} commandé(s) ici, il reste <strong>${Math.max(0,reste)}</strong> sur le devis (accordé ${a.qte}, déjà ${a.cmd} sur les autres BC)`);
+  });
+  if(!al.length)return true;
+  return await showConfirm('🤝 Accord-cadre '+_escD(f(cad,'Title')),`Ce BC dépasse le devis ${_escD(cadreDevis(cad))} :<br><br>${al.join('<br>')}<br><br>Ce n'est qu'un avertissement : enregistre si Fabrice a accordé le dépassement.`,'Enregistrer quand même','submit');
 }
 
 let _ralLivrables=false;
@@ -13535,6 +13744,10 @@ async function openTraiterModal(id,numBC,client){
       });
       if(errL){_rowsAll[0]?.closest('.sec')?.classList.add('open');throw new Error(`Livré supérieur au commandé (ou négatif) sur ${errL} — corrige la colonne Livré.`);}
     }
+    // Accord-cadre : quantités du devis (avertissement seulement)
+    if(!await verifierCadreTraiter(currentItem,document.getElementById('m-numdevis')?.value||curNumDevis,
+      _rowsAll.map(r=>({ref:(r.querySelector('.m-l-ref, .m-l-ref-new')?.value||'').trim(),qte:_qcVal(r)}))))
+      throw new Error('Enregistrement annulé — ajuste les quantités, ou fais valider le dépassement par Fabrice.');
     if(blEffectif&&_rowsAll.some(r=>_qcVal(r)>0)&&!_rowsAll.some(r=>(parseFloat(_qlEl(r)?.value)||0)>0)){
       const _sx=findSessionByBL(blEffectif)||(!String(curBL||'').trim()?sessionPrepBC(currentItem):null);
       const _nbScan=_sx?(DATA.lignesScan||[]).filter(l=>String(lineSessionId(l))===String(_sx.ID)).length:0;
@@ -16235,7 +16448,7 @@ async function openBCPanel(id){
     // Lignes déjà en cache
     const lignes=(DATA.lignes||[]).filter(l=>l.BCId===id||parseInt(l.BCId)===id);
 
-    let html=`
+    let html=`${blocCadrePanel(item)}
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:0">
         <div class="pf"><div class="pf-lbl">N° BC</div><div class="pf-val mono" style="font-size:15px;font-weight:800;color:var(--navy);display:flex;align-items:center;gap:8px">${numBC}<button onclick="navigator.clipboard.writeText('${numBC}').then(()=>{this.textContent='✅';setTimeout(()=>this.textContent='📋',1200)})" title="Copier le N° BC" style="background:none;border:1px solid var(--border);border-radius:4px;padding:2px 7px;font-size:11px;cursor:pointer;color:var(--text-muted)">📋</button></div></div>
         <div class="pf"><div class="pf-lbl">Statut</div><div class="pf-val">${bStatut(s)}</div></div>
