@@ -8502,15 +8502,83 @@ async function openAccordCadre(id){
       ${k('Livré',_eur(tot.liv),'')}
       ${k('Reste à commander',_eur(tot.acc-tot.cmd),'')}
     </div>
+    ${d.totalNet!=null&&Math.abs(tot.acc-d.totalNet)>1?`<div style="background:var(--red-light);border:1px solid var(--red);border-radius:var(--radius-sm);padding:7px 10px;font-size:12.5px;color:var(--red);margin-bottom:10px">⚠️ Les lignes font ${_eur(tot.acc)}, le devis ${_eur(d.totalNet)} (écart ${_eur(d.totalNet-tot.acc)}) : une ligne manque ou est mal lue. <button class="btn" style="height:24px;font-size:11.5px;margin-left:6px" onclick="openCorrigerCadre(${id})">✏️ Corriger</button></div>`:''}
     <div style="height:8px;background:var(--grey-xlight);border-radius:4px;margin-bottom:12px;overflow:hidden"><div style="height:100%;width:${Math.min(100,pct)}%;background:var(--teal)"></div></div>
     <div class="tc" style="max-height:48vh;overflow:auto"><table style="min-width:0"><thead><tr><th>Réf.</th><th>Désignation</th><th>Prix devis</th><th>Accordé</th><th>Commandé</th><th>Livré</th><th>Reste à cder</th><th>État</th><th>BC</th></tr></thead>
       <tbody>${c.art.map(ligne).join('')}${c.hors.length?`<tr><td colspan="9" style="background:var(--red-light);color:var(--red);font-weight:700;font-size:12px">Commandé hors devis (prix du devis non applicable)</td></tr>`+c.hors.map(ligne).join(''):''}</tbody></table></div>
     <h3 style="font-size:13px;margin:12px 0 6px">📦 BC rattachés (${c.bcs.length})</h3>
     <div style="display:flex;flex-wrap:wrap;gap:6px">${c.bcs.map(b=>`<button class="btn" style="height:28px;font-size:12px" onclick="closeModal();openBCPanel(${b.ID})">${_escD(f(b,'Title'))} · ${_escD(getStatut(b))}</button>`).join('')||'<span style="font-size:12px;color:var(--text-muted)">Aucun pour l’instant : saisis N° Devis = '+_escD(d.devis)+' sur les BC du client (Traiter ou Compléter le BC).</span>'}</div>
     <div style="display:flex;gap:6px;justify-content:flex-end;margin-top:14px">
+      <button class="btn navy" style="height:28px;font-size:12px" onclick="openCorrigerCadre(${id})">✏️ Corriger / ajouter des lignes</button>
       <button class="btn" style="height:28px;font-size:12px" onclick="openTransformerCadre(${id})">📄 Remplacer le devis</button>
       <button class="btn" style="height:28px;font-size:12px" onclick="retirerAccordCadre(${id})">Retirer l’accord-cadre</button>
     </div><div class="modal-msg" id="modal-msg"></div>`;
+}
+// Éditeur des lignes du devis (lecture à corriger : ligne oubliée par le scan, quantité, prix)
+function cadreEditeurHtml(lignes,totalRef){
+  window._cadTotalRef=totalRef??null;
+  const tr=l=>`<tr class="cad-l"><td><input class="cad-ref" value="${_escD(l.ref||'')}" style="width:100%;font-family:var(--font-mono);font-size:12px" oninput="cadreEdTotal()"></td>
+    <td><input class="cad-des" value="${_escD(l.des||'')}" style="width:100%;font-size:12px"></td>
+    <td><input class="cad-qte" type="number" step="any" min="0" value="${l.qte??''}" style="width:80px;text-align:right" oninput="cadreEdTotal()"></td>
+    <td><input class="cad-pu" type="number" step="0.01" min="0" value="${l.pu??''}" style="width:95px;text-align:right" oninput="cadreEdTotal()"></td>
+    <td class="cad-mt" style="text-align:right;font-size:12px;white-space:nowrap"></td>
+    <td><button type="button" class="btn" style="height:24px;font-size:11px;padding:0 7px" title="Supprimer la ligne" onclick="this.closest('tr').remove();cadreEdTotal()">✕</button></td></tr>`;
+  window._cadTr=tr;
+  return`<div class="tc" style="max-height:44vh;overflow:auto"><table style="min-width:0" id="cad-edit"><thead><tr><th>Réf.</th><th>Désignation</th><th>Qté</th><th>Prix net</th><th>Montant</th><th></th></tr></thead>
+    <tbody>${lignes.map(tr).join('')}</tbody></table></div>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap">
+      <button type="button" class="btn navy" style="height:28px;font-size:12px" onclick="cadreEdAjouter()">➕ Ajouter une ligne oubliée</button>
+      <span id="cad-tot" style="font-size:12.5px"></span></div>`;
+}
+function cadreEdAjouter(){
+  const tb=document.querySelector('#cad-edit tbody');if(!tb)return;
+  tb.insertAdjacentHTML('beforeend',window._cadTr({ref:'',des:'',qte:'',pu:''}));
+  const r=tb.lastElementChild;r.querySelector('.cad-ref').focus();r.scrollIntoView({block:'nearest'});cadreEdTotal();
+}
+function cadreEdLire(){
+  return[...document.querySelectorAll('#cad-edit tr.cad-l')].map(r=>({
+    ref:r.querySelector('.cad-ref').value.trim().toUpperCase(),des:r.querySelector('.cad-des').value.trim(),
+    qte:parseFloat(r.querySelector('.cad-qte').value)||0,pu:r.querySelector('.cad-pu').value===''?null:parseFloat(r.querySelector('.cad-pu').value)
+  })).filter(l=>l.ref||l.des||l.qte);
+}
+function cadreEdTotal(){
+  let s=0;
+  document.querySelectorAll('#cad-edit tr.cad-l').forEach(r=>{
+    const q=parseFloat(r.querySelector('.cad-qte').value)||0,p=parseFloat(r.querySelector('.cad-pu').value);
+    const mt=isNaN(p)?null:q*p;if(mt!=null)s+=mt;
+    r.querySelector('.cad-mt').textContent=mt==null?'—':_eur(mt);
+  });
+  const el=document.getElementById('cad-tot');if(!el)return;
+  const ref=window._cadTotalRef,ok=ref==null||Math.abs(s-ref)<=1;
+  el.innerHTML=`Total des lignes : <strong>${_eur(s)}</strong>`+(ref!=null?` · devis : <strong>${_eur(ref)}</strong> `+(ok?'<span style="color:var(--green)">✅ identique</span>':`<span style="color:var(--red);font-weight:700">⚠️ écart ${_eur(ref-s)} : une ligne manque ou est mal lue</span>`):'');
+}
+function _cadreValiderLignes(lignes){
+  if(!lignes.length)throw new Error('Aucune ligne.');
+  const bad=lignes.find(l=>!l.ref||!(l.qte>0));
+  if(bad)throw new Error('Chaque ligne doit avoir une référence et une quantité ('+(bad.ref||bad.des||'ligne vide')+').');
+  const vus=new Set();const dbl=lignes.find(l=>{const k=_rcRef(l.ref);if(vus.has(k))return true;vus.add(k);return false;});
+  if(dbl)throw new Error('Référence en double : '+dbl.ref+' (regroupe les quantités sur une ligne).');
+}
+async function _cadreEnregistrer(id,data){
+  const nom=`Accord_cadre_${data.devis}_${new Date().toISOString().slice(0,19).replace(/\D/g,'')}.json`;
+  await spAddAttachment('sites/RseauxPlus','Suivi_BC',id,nom,new TextEncoder().encode(JSON.stringify(data,null,1)).buffer);
+  _cadreCache[id]=data;
+}
+// Corriger les lignes d'un accord-cadre déjà enregistré
+async function openCorrigerCadre(id){
+  const bc=(DATA.suivi||[]).find(x=>x.ID===id);if(!bc)return;
+  let d=null;try{d=await chargerCadre(bc,true);}catch(e){}
+  if(!d){toast('Lignes du devis introuvables','ko');return;}
+  openModal('✏️ Lignes du devis '+d.devis,`
+    <div style="font-size:12.5px;color:var(--text-secondary);margin-bottom:8px">Corrige ou ajoute les lignes mal lues (compare avec le PDF du devis). Le total doit retomber sur celui du devis.</div>
+    ${cadreEditeurHtml(d.lignes,d.totalNet)}`,async()=>{
+      const lignes=cadreEdLire();_cadreValiderLignes(lignes);
+      await _cadreEnregistrer(id,{...d,lignes,modifie:new Date().toISOString()});
+      setTimeout(()=>openAccordCadre(id),2300);
+      return `Lignes enregistrées : ${lignes.length} articles`;
+    });
+  const b=document.querySelector('#modal-ov .modal-box');if(b)b.style.width='1000px';
+  cadreEdTotal();
 }
 function openTransformerCadre(id){
   const bc=(DATA.suivi||[]).find(x=>x.ID===id);if(!bc)return;
@@ -8525,17 +8593,16 @@ function openTransformerCadre(id){
     <div id="cad-res"></div>`,async()=>{
       const num=_numDevis(document.getElementById('cad-num').value);
       if(!num)throw new Error('N° de devis (6 chiffres) obligatoire.');
-      const lu=window._cadreLu;if(!lu||!lu.lignes.length)throw new Error('Dépose le PDF du devis.');
+      const lu=window._cadreLu;if(!lu)throw new Error('Dépose le PDF du devis.');
+      lu.lignes=cadreEdLire();_cadreValiderLignes(lu.lignes);
       const autre=cadrePourDevis(num);if(autre&&autre.ID!==id)throw new Error('Le devis '+num+' est déjà l’accord-cadre de '+f(autre,'Title')+'.');
       const data={devis:num,client:getClient(bc)||'',objet:lu.objet||'',cree:new Date().toISOString(),source:lu.nom,totalNet:lu.totalNet,
         lignes:lu.lignes.map(l=>({ref:l.ref,des:l.des,qte:l.qte,pu:l.pu}))};
-      const nom=`Accord_cadre_${num}_${new Date().toISOString().slice(0,19).replace(/\D/g,'')}.json`;
-      await spAddAttachment('sites/RseauxPlus','Suivi_BC',id,nom,new TextEncoder().encode(JSON.stringify(data,null,1)).buffer);
+      await _cadreEnregistrer(id,data);
       const rem=String(f(bc,'Remarques')||'').replace(/\s*\[ACCORD-CADRE[^\]]*\]/gi,'');
       const corps={Remarques:`[ACCORD-CADRE devis ${num}]`+(rem?' '+rem:'')};
       if(!_numDevis(f(bc,'N_x00b0_Devis')))corps.N_x00b0_Devis=num;
       await spPatch('sites/RseauxPlus','Suivi_BC',id,corps);Object.assign(bc,corps);
-      _cadreCache[id]=data;
       setTimeout(()=>openAccordCadre(id),2300); // après la fermeture automatique du formulaire
       return `Accord-cadre enregistré : ${data.lignes.length} articles du devis ${num}`;
     });
@@ -8558,8 +8625,7 @@ async function cadreLireDevis(file){
     const sansPrix=lignes.filter(l=>l.pu==null).length;
     info.innerHTML=`✅ ${lignes.length} articles lus${num?' — devis '+num:''} · total ${_eur(som)}${r.totalNet!=null?` (devis : ${_eur(r.totalNet)})`:''}${r.methode==='ocr'?' · scan : vérifie les quantités':''}`
       +(ecart||sansPrix?`<br><span style="color:var(--red)">⚠️ ${sansPrix?sansPrix+' ligne(s) sans prix lisible. ':''}${ecart?'Le total lu ne correspond pas au total du devis : une ligne a peut-être été mal lue.':''}</span>`:'');
-    res.innerHTML=`<div class="tc" style="max-height:40vh;overflow:auto"><table style="min-width:0"><thead><tr><th>Réf.</th><th>Désignation</th><th>Qté</th><th>Prix net</th><th>Montant</th></tr></thead><tbody>${
-      lignes.map(l=>`<tr><td class="mono">${_escD(l.ref)}</td><td style="font-size:12px">${_escD(l.des)}</td><td style="text-align:right">${l.qte}</td><td style="text-align:right">${l.pu!=null?_eur(l.pu):'<span style="color:var(--red)">?</span>'}</td><td style="text-align:right">${l.pu!=null?_eur(l.pu*l.qte):'—'}</td></tr>`).join('')}</tbody></table></div>`;
+    res.innerHTML=cadreEditeurHtml(lignes,r.totalNet);cadreEdTotal();
   }catch(e){window._cadreLu=null;info.innerHTML='<span style="color:var(--red)">❌ '+_escD(e&&e.message||String(e))+'</span>';}
 }
 async function retirerAccordCadre(id){
