@@ -439,6 +439,7 @@
 
   /* En-têtes du tableau d'articles du panneau Livraison Magasin : le panneau est étroit, les libellés majuscules espacés se chevauchaient */
   tr.sp-th th{font-size:10.5px;letter-spacing:0;padding:8px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.rp-busy,body.rp-busy *{cursor:progress!important}
 </style>
 </head>
 <body>
@@ -18046,6 +18047,43 @@ async function init(){
   },5*60*1000);
 }
 init();
+
+// ═══ ⏳ SABLIER SUR LE BOUTON CLIQUÉ PENDANT UNE ÉCRITURE ═══
+// Toute écriture SharePoint / flux (spPatch, spPost, spDelete, pièces jointes,
+// flux Power Automate) met le dernier bouton cliqué en « ⏳ » et le désactive
+// jusqu'à la fin. Couvre d'un coup Supprimer, Retirer, Oui/Non, boutons du haut…
+// (la confirmation « Êtes-vous sûr ? » et le bouton Valider des fenêtres sont exclus :
+// ils ont déjà leur propre état).
+(function(){
+  let dernier=null,t=0,enCours=0,btn=null,orig='',origDis=false,html='';
+  document.addEventListener('click',e=>{
+    const b=e.target.closest&&e.target.closest('button, .btn');
+    if(!b||b.closest('#modal-confirm')||b.id==='modal-submit'||b.id==='confirm-ok-btn')return;
+    dernier=b;t=Date.now();
+  },true);
+  const occupe=()=>{
+    document.body.classList.add('rp-busy');
+    if(btn||!dernier||Date.now()-t>120000||!document.body.contains(dernier))return;
+    btn=dernier;orig=btn.innerHTML;origDis=btn.disabled;
+    const txt=(btn.textContent||'').replace(/^[^\wÀ-ÿ]+/,'').trim();
+    html='⏳ '+_escD(txt.length>22?txt.slice(0,21)+'…':txt||'En cours');
+    btn.innerHTML=html;btn.disabled=true;btn.style.cursor='progress';
+  };
+  const libre=()=>{
+    document.body.classList.remove('rp-busy');
+    if(!btn)return;
+    if(document.body.contains(btn)&&btn.innerHTML===html){btn.innerHTML=orig;btn.disabled=origDis;}
+    btn.style.cursor='';btn=null;dernier=null;
+  };
+  ['spPatch','spPost','spDelete','spAddAttachment','spDeleteAttachment','triggerPAFlow'].forEach(n=>{
+    const o=window[n];if(typeof o!=='function')return;
+    window[n]=async function(...a){
+      enCours++;occupe();
+      try{return await o.apply(this,a);}
+      finally{enCours--;if(!enCours)setTimeout(()=>{if(!enCours)libre();},350);}
+    };
+  });
+})();
 </script>
 <div class="offline-banner" id="offline-banner">⚠️ Mode hors-ligne — données en cache</div>
 
