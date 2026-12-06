@@ -8088,6 +8088,28 @@ function openDossierBC(racine,silencieux){
   });
   const livList=Object.values(livs).map(L=>{const s=findSessionByBL(L.bl);return{...L,s,date:s?(f(s,'Date_Scan')||f(s,'Date_Emission')):(L.dRepli||null)};})
     .sort((a,b)=>(Date.parse(a.date||'')||0)-(Date.parse(b.date||'')||0)||a.bl.localeCompare(b.bl));
+  // ── Livré hors commande : articles sortis sur un BL du dossier mais absents du BC d'origine ──
+  // (scan magasin ou lignes d'un BC partiel). Sans ça, la remontée les ignore en silence.
+  const horsBC=(()=>{
+    if(!d.root||!d.lignes.length)return[];
+    const refsBC=new Set(d.lignes.map(l=>_rcRef(f(l,'R_x00e9_f_x00e9_rence'))).filter(Boolean));
+    const desBC=new Set(d.lignes.map(l=>_normTxt(f(l,'Produit_x002f_D_x00e9_signation'))).filter(Boolean));
+    const out=new Map();
+    const add=(bl,ref,des,q)=>{
+      const r=_rcRef(ref);if(!(q>0)||(!r&&!des))return;
+      if(r?refsBC.has(r):desBC.has(_normTxt(des)))return;
+      if(/^FOU\d/i.test(r)||/^(DIVERS|TRANSPORT|PORT)\b/i.test(String(des||'').trim()))return;
+      const k=bl+'|'+(r||_normTxt(des));const x=out.get(k);if(x){x.qte=Math.max(x.qte,q);return;}
+      out.set(k,{bl,ref:ref||'—',des:des||'',qte:q});
+    };
+    livList.forEach(L=>{
+      if(L.s&&_estStatutFinal(L.s))(DATA.lignesScan||[]).filter(l=>String(lineSessionId(l))===String(L.s.ID))
+        .forEach(l=>add(L.bl,f(l,'Reference_Article'),f(l,'Designation'),Number(f(l,'Quantite_Scannee')||0)));
+    });
+    d.bcs.filter(b=>b!==d.root).forEach(b=>{const bl=String(f(b,'N_x00b0_BL')||'').trim();if(!bl)return;
+      _lignesDuBC(b.ID).forEach(l=>add(bl,f(l,'R_x00e9_f_x00e9_rence'),f(l,'Produit_x002f_D_x00e9_signation'),num(l,'Quantit_x00e9_livr_x00e9_e')));});
+    return[...out.values()].sort((a,b)=>a.bl.localeCompare(b.bl));
+  })();
   const blLien=bl=>{const s=findSessionByBL(bl);return s?`<a href="javascript:void 0" onclick="openSessionPanel(${s.ID})" style="color:var(--blue);font-weight:700">${_escD(bl)}</a>`:`<strong>${_escD(bl)}</strong>`;};
 
   // ── Articles du BC d'origine : reste à livrer d'abord ──
@@ -8156,7 +8178,7 @@ function openDossierBC(racine,silencieux){
         ${d.root?scBadge(d.root):''}
         <div style="font-size:12.5px;color:var(--text-secondary);margin-top:4px;line-height:1.6">
           <strong>${_escD(getClient(root)||'—')}</strong> · Chantier ${_escD(getChantier(root)||'—')} · Vendeur ${_escD(f(root,'Vendeurencharge')||'—')}<br>
-          BC reçu le ${dh(f(root,'Dateder_x00e9_ception'))}${f(root,'N_x00b0_Devis')?` · Devis ${_escD(f(root,'N_x00b0_Devis'))}`:''}${f(root,'N_x00b0_BL')?` · BL ${blLien(f(root,'N_x00b0_BL'))}`:''}
+          ${horsBC.length?`<span style="display:inline-block;background:var(--red,#b91c1c);color:#fff;border-radius:10px;padding:1px 8px;font-size:11px;font-weight:700;margin-right:6px">⚠️ ${horsBC.length} livré${horsBC.length>1?'s':''} hors commande</span>`:''}BC reçu le ${dh(f(root,'Dateder_x00e9_ception'))}${f(root,'N_x00b0_Devis')?` · Devis ${_escD(f(root,'N_x00b0_Devis'))}`:''}${f(root,'N_x00b0_BL')?` · BL ${blLien(f(root,'N_x00b0_BL'))}`:''}
         </div>
       </div>
       <div style="display:flex;gap:6px">
@@ -8183,6 +8205,11 @@ function openDossierBC(racine,silencieux){
       <thead><tr>${['Ligne','Référence','Désignation','Cmd','Livré','RAL','État','Livré par BL',''].map(th).join('')}</tr></thead>
       <tbody>${rowsArt||'<tr class="empty-row"><td colspan="9">Aucune ligne article</td></tr>'}</tbody>
     </table></div>
+    ${horsBC.length?`<div style="background:var(--red-light,#fef2f2);border:1px solid #fca5a5;border-left:4px solid var(--red,#b91c1c);border-radius:var(--radius-sm);padding:9px 12px;margin-bottom:14px">
+      <div style="font-weight:800;color:var(--red,#b91c1c);font-size:13px;margin-bottom:4px">⚠️ Livré hors commande : ${horsBC.length} article${horsBC.length>1?'s':''} absent${horsBC.length>1?'s':''} du BC ${_escD(titreRoot)}</div>
+      <div style="font-size:12px;color:var(--text-secondary);margin-bottom:6px">Sorti du magasin sur un BL de ce dossier, mais pas commandé sur le BC (ni sur son devis). À vérifier avec le vendeur : substitution, oubli sur le BC, ou erreur de livraison. Si le client l'a bien commandé, ajoute-le au BC avec 🔧 Traiter.</div>
+      <table style="min-width:0;width:100%;font-size:12px"><thead><tr><th style="text-align:left">BL</th><th style="text-align:left">Réf.</th><th style="text-align:left">Désignation</th><th style="text-align:right">Qté</th></tr></thead>
+      <tbody>${horsBC.map(x=>`<tr><td>${blLien(x.bl)}</td><td class="mono">${_escD(x.ref)}</td><td>${_escD(x.des)}</td><td style="text-align:right;font-weight:700">${x.qte}</td></tr>`).join('')}</tbody></table></div>`:''}
     <h3 style="font-size:13px;margin:0 0 6px">🚚 Livraisons (${livList.length})</h3>
     <div class="tc" style="margin-bottom:${partiels.length?14:0}px"><table style="min-width:0">
       <thead><tr>${['N° BL','Date','Magasinier','Statut','Articles','Origine'].map(th).join('')}</tr></thead>
@@ -15635,6 +15662,39 @@ function emAppliquerPdf(){
     document.getElementById('em-l-qte-'+idx).value=p.qte;
     row.style.background='var(--green-light)';row.style.borderRadius='5px';
   });
+  emAfficherHorsBC();
+}
+// Articles du BL hors du BC choisi : absents du BC d'origine, ou déjà entièrement livrés.
+// Vu le 06/12 : 145625 livré sur 822266 alors que le BC 1072252 (devis 717583) ne l'a pas.
+function emHorsBC(){
+  if(!_emBC)return[];
+  const root=(DATA.suivi||[]).find(x=>x.ID===_emBC.rootId);if(!root)return[];
+  const lb=_lignesDuBC(root.ID);
+  const out=[];
+  document.querySelectorAll('#em-lignes-list > div[id^="em-ligne-"]').forEach(row=>{
+    const idx=row.id.replace('em-ligne-','');
+    const ref=(document.getElementById('em-l-ref-'+idx)?.value||document.getElementById('em-l-search-'+idx)?.value||'').trim();
+    const des=(document.getElementById('em-l-design-'+idx)?.value||'').trim();
+    const q=parseFloat(document.getElementById('em-l-qte-'+idx)?.value)||0;
+    if(!ref&&!des)return;
+    if(/^FOU\d/i.test(ref))return;
+    const l=lb.find(x=>ref?_rcRef(f(x,'R_x00e9_f_x00e9_rence'))===_rcRef(ref):_normTxt(f(x,'Produit_x002f_D_x00e9_signation'))===_normTxt(des));
+    const solde=l&&(Number(f(l,'Quantit_x00e9_command_x00e9_e')||0)-Number(f(l,'Quantit_x00e9_livr_x00e9_e')||0))<=0;
+    if(!l||solde)out.push({row,ref,des,q,motif:l?'déjà entièrement livré sur le BC':'absent du BC'});
+  });
+  return out;
+}
+function emAfficherHorsBC(){
+  document.getElementById('em-hors-bc')?.remove();
+  document.querySelectorAll('#em-lignes-list > div[data-hors]').forEach(r=>{r.removeAttribute('data-hors');if(r.dataset.pdf==='1')r.style.background='var(--green-light)';});
+  const hb=emHorsBC();if(!hb.length)return;
+  const root=(DATA.suivi||[]).find(x=>x.ID===_emBC.rootId);
+  hb.forEach(x=>{x.row.dataset.hors='1';x.row.style.background='#fee2e2';});
+  const zone=document.getElementById('em-bc-table');if(!zone)return;
+  zone.insertAdjacentHTML('afterbegin',`<div id="em-hors-bc" style="margin-top:8px;background:#fef2f2;border:1px solid #fca5a5;border-left:4px solid #b91c1c;border-radius:6px;padding:7px 10px;font-size:12px;color:#7f1d1d">
+    <strong>⚠️ ${hb.length} article${hb.length>1?'s':''} du BL ${hb.length>1?'ne sont pas':'n’est pas'} sur la commande ${_escD(f(root,'Title'))}</strong>${f(root,'N_x00b0_Devis')?' (devis '+_escD(f(root,'N_x00b0_Devis'))+')':''} :<br>
+    ${hb.map(x=>`<span class="mono">${_escD(x.ref||'—')}</span> ${_escD(x.des)} ×${x.q} — ${x.motif}`).join('<br>')}<br>
+    Vérifie le BC d'origine : mauvaise référence, substitution à faire accepter par le client, ou article à ajouter au BC (🔧 Traiter).</div>`);
 }
 function emCollectBC(){
   if(!_emBC)return null;
@@ -15975,6 +16035,15 @@ async function emettreBL(){
 
   const lignesManu=isInv?[]:emCollectLignes();
   const selBC=isInv?null:emCollectBC();
+  if(selBC){
+    const hb=emHorsBC();
+    if(hb.length){
+      emAfficherHorsBC();
+      const root=(DATA.suivi||[]).find(x=>x.ID===selBC.rootId);
+      const ok=await showConfirm('⚠️ Articles hors commande',`Le BC <strong>${_escD(f(root,'Title'))}</strong> ne prévoit pas :<br><br>${hb.map(x=>`<span class="mono">${_escD(x.ref||'—')}</span> ${_escD(x.des)} ×${x.q} — ${x.motif}`).join('<br>')}<br><br>Émettre le BL quand même ? (substitution acceptée par le client, article oublié sur le BC…)`,'Émettre quand même','submit');
+      if(!ok)throw new Error('Émission annulée — vérifie les articles hors commande (en rouge).');
+    }
+  }
   const lignes=[...(selBC?selBC.lignes.map(l=>({ref:l.ref,design:l.design,qte:l.qte})):[]),...lignesManu];
 
   // Validation : si une référence ou désignation est saisie, la quantité est obligatoire
