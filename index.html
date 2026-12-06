@@ -8105,8 +8105,10 @@ function openDossierBC(racine,silencieux){
     return`<span class="ctag" style="background:#d97706" title="Livraison commencée : ${ql} livré(s) sur ${qc}">◐ Reste ${r}</span>`;};
   const rowsArt=lignesTri.map(l=>{
     const qc=num(l,'Quantit_x00e9_command_x00e9_e'),ql=num(l,'Quantit_x00e9_livr_x00e9_e'),r=qc-ql;
-    const hist=parseBLHistorique(f(l,'BLSign_x00e9_')||'');
     const bcId=l.BCId??(l.BC&&l.BC.Id);
+    // Lignes saisies avant le 06/12 : la part du BL d'origine du BC n'était pas notée → on la déduit (livré − autres BL)
+    const _blRoot=d.root&&(bcId===d.root.ID||parseInt(bcId)===d.root.ID)?String(f(d.root,'N_x00b0_BL')||'').trim():'';
+    const hist=parseBLHistorique(_blRoot?histoAvecBL(f(l,'BLSign_x00e9_')||'',_blRoot,ql):(f(l,'BLSign_x00e9_')||''));
     const cat=(qc===0&&ql===0)?'annule':r<=0?'solde':ql>0?'reste':'rien';
     return`<tr data-cat="${cat}" style="${r>0?(ql>0?'background:#fffbeb':'background:#fef2f2'):''}">
       <td class="mono" style="text-align:center">${_escD(f(l,'Title')||'—')}</td>
@@ -12975,6 +12977,21 @@ function mToutLivre(){
 }
 // Quantité attendue au magasin pour CE BL : Livré de la ligne moins ce qui est
 // déjà passé par d'autres BL (historique BLSigné — BC suffixés -A, -A-A…).
+// Historique « BL (qté) » d'une ligne, avec la part du BL donné = livré − autres BL.
+// Traiter n'écrivait que le livré : le BL d'origine du BC n'apparaissait jamais
+// dans « Livré par BL » (seuls les BL remontés des BC partiels y étaient).
+function histoAvecBL(raw,bl,ql){
+  bl=String(bl||'').trim();raw=String(raw||'').trim();
+  if(!/^\d{5,7}$/.test(bl))return raw;
+  const h=parseBLHistorique(raw);
+  if(raw&&raw!=='—'&&(!h.length||h.some(e=>e.qte==null)))return raw; // historique sans quantités : on n'y touche pas
+  const autres=h.filter(e=>String(e.bl)!==bl);
+  const q=+(Number(ql||0)-autres.reduce((t,e)=>t+(e.qte||0),0)).toFixed(2);
+  const out=q>0?[...autres,{bl,qte:q}]:autres;
+  if(!out.length)return raw;
+  out.sort((a,b)=>String(a.bl).localeCompare(String(b.bl)));
+  return out.map(e=>`${e.bl} (${e.qte})`).join(' · ');
+}
 function mQteAttendueBL(lid,ql,numBL){
   if(!lid)return Math.max(0,ql);
   const l=(DATA.lignes||[]).find(x=>x.ID===lid);
@@ -13980,12 +13997,16 @@ async function openTraiterModal(id,numBC,client){
       const ql=parseFloat(row.querySelector('.m-l-ql')?.value)||0;
       if(design&&qc-ql>0)_lignesPrep.push({ref,design,ral:qc-ql});
       try{
+        const _lx=(DATA.lignes||[]).find(x=>x.ID===lid);
+        const _hAv=String(f(_lx||{},'BLSign_x00e9_')||'').trim(),_hAp=blEffectif?histoAvecBL(_hAv,blEffectif,ql):_hAv;
         await spPatch('sites/RseauxPlus','Lignes_BC',lid,{
           R_x00e9_f_x00e9_rence:ref,
           Produit_x002f_D_x00e9_signation:design,
           Quantit_x00e9_command_x00e9_e:qc,
-          Quantit_x00e9_livr_x00e9_e:ql
+          Quantit_x00e9_livr_x00e9_e:ql,
+          ...(_hAp!==_hAv?{BLSign_x00e9_:_hAp}:{})
         });
+        if(_lx&&_hAp!==_hAv)_lx.BLSign_x00e9_=_hAp;
         lignesTouchees++;
         await _syncScanBL(lid,ref,design,ql);
       }catch(e){console.warn('[Lignes_BC patch]',lid,e.message);}
@@ -14043,6 +14064,7 @@ async function openTraiterModal(id,numBC,client){
             Produit_x002f_D_x00e9_signation:design,
             Quantit_x00e9_command_x00e9_e:qc,
             Quantit_x00e9_livr_x00e9_e:ql,
+            ...(blEffectif&&ql>0&&/^\d{5,7}$/.test(String(blEffectif).trim())?{BLSign_x00e9_:`${String(blEffectif).trim()} (${ql})`}:{}),
             Chantier:currentChantier||''
           });
           lignesTouchees++;
