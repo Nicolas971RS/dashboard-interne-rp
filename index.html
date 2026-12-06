@@ -15763,7 +15763,25 @@ async function emReprendreSplits(){
   }
   _emSplitsEcrire(reste);
 }
+// 1re livraison d'un BC (pas encore de BL, rien de livré, pas de BC partiel) :
+// le BL va sur le BC d'origine lui-même. Avant (vu le 06/12), on créait toujours
+// un BC partiel -A → BC d'origine sans BL + « -A » portant la 1re livraison.
+function emPremiereLivraison(rootId){
+  const root=(DATA.suivi||[]).find(x=>x.ID===rootId);if(!root)return null;
+  if(String(f(root,'N_x00b0_BL')||'').trim())return null;
+  const ch=emDernierDeChaine(rootId);if(!ch||ch.dernier!==root)return null;
+  if(_lignesDuBC(root.ID).some(l=>Number(f(l,'Quantit_x00e9_livr_x00e9_e')||0)>0))return null;
+  return root;
+}
+const _emSpTxt=sp=>String(sp).startsWith('§')?`BL inscrit sur ${String(sp).slice(1)} (1re livraison : pas de BC partiel)`:`${sp} en cours de création`;
 async function emLancerSplit(sel,numero){
+  const _r1=emPremiereLivraison(sel.rootId);
+  if(_r1){
+    const corps={N_x00b0_BL:numero};
+    await spPatch('sites/RseauxPlus','Suivi_BC',_r1.ID,corps);Object.assign(_r1,corps);
+    setTimeout(()=>loadAll(),1500);
+    return '§'+(f(_r1,'Title')||'');
+  }
   const ch=emDernierDeChaine(sel.rootId);
   if(!ch)throw new Error('BC d\'origine introuvable.');
   const job={attendu:ch.attendu,numero,lignes:sel.lignes,t:Date.now()};
@@ -16026,7 +16044,7 @@ async function emettreBL(){
     if(selR){
       const sp=await emLancerSplit(selR,numero);
       if(_emPdf&&_emPdf.fichier&&document.getElementById('em-pdf-signe')?.checked)joindreBLSigneSession(numero,_emPdf.fichier,existe);
-      return `🔗 BL ${numero} rattaché — ${sp} en cours de création (${selR.lignes.length} article${selR.lignes.length>1?'s':''}). Le livré se mettra à jour depuis le scan.`;
+      return `🔗 BL ${numero} rattaché — ${_emSpTxt(sp)} (${selR.lignes.length} article${selR.lignes.length>1?'s':''}). Le livré se mettra à jour depuis le scan.`;
     }
   }
   if(existe){
@@ -16107,7 +16125,7 @@ async function emettreBL(){
     try{_sp=await emLancerSplit(selBC,numero);}catch(e){toast('🔴 BC suffixé non créé : '+e.message,'ko');}
     if(_depRep&&_depMq.length)await depEnregistrer(_depMq,{source:'Nouveau BL',statut:_depRep.choix==='retenir'?'À prévenir':'Livré sans requis',motif:_depRep.motif,
       client,idBC:_rootE.ID,numBC:f(_rootE,'Title'),numBL:numero,vendeur});
-    return `${numero} — ${client} — la préparation ${f(_rootE,'Title')?'du reste ':''}devient ce BL${_sp?' · '+_sp+' en cours de création':''}`;
+    return `${numero} — ${client} — la préparation ${f(_rootE,'Title')?'du reste ':''}devient ce BL${_sp?' · '+_emSpTxt(_sp):''}`;
   }
 
   const titre=isInv?`${numero} - Inventaire`:`${numero} - ${client}`;
@@ -16149,7 +16167,7 @@ async function emettreBL(){
     await depEnregistrer(_depMq,{source:'Nouveau BL',statut:_depRep.choix==='retenir'?'À prévenir':'Livré sans requis',motif:_depRep.motif,
       client,idBC:_bcE?_bcE.ID:null,numBC:_bcE?f(_bcE,'Title'):'',numBL:numero,vendeur});
   }
-  if(_split)return `${numero} — ${client} — BL créé · ${_split} en cours de création (${selBC.lignes.length} article${selBC.lignes.length>1?'s':''})`;
+  if(_split)return `${numero} — ${client} — BL créé · ${_emSpTxt(_split)} (${selBC.lignes.length} article${selBC.lignes.length>1?'s':''})`;
 
   return isInv
     ? `${numero} — session inventaire créée`
