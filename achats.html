@@ -4999,11 +4999,17 @@ function cmdFrsDe(r){
 function cmdEstImport(c){const f0=c.ID_Fournisseur?frsById(c.ID_Fournisseur):null;if(f0&&f0.Type_Achat==='Local')return false;   // fournisseur local : prime sur le type écrit sur le BC
   if(/import/i.test(c.Type_Commande||''))return true;if(/local/i.test(c.Type_Commande||''))return false;const f=c.ID_Fournisseur?frsById(c.ID_Fournisseur):null;return !f||f.Type_Achat!=='Local';}
 // Dossier d'arrivage contenant cette commande (via n° de l'extrait SIFA)
+// BC importé depuis un reliquat d'Image : ses quantités sont le reste à livrer à la date de l'import
+const cmdReliqImport=c=>/^\[Import\] BC importé depuis le reliquat/m.test(String(c&&c.Commentaire||''));
+const cmdDateImport=c=>dkeyLocal(c.Created||'')||dk(c,'Date_Commande')||'';
 function cmdArrivage(c){
   const n=cmdNum(c.Title);if(!n)return null;
   const ids=[...new Set(DATA.lig.filter(l=>l.Type_Ligne!=='Frais'&&bccNums(l.N_Commande).includes(n)).map(l=>l.ID_Arrivage))];
+  // reliquat importé : les conteneurs arrivés avant l'import ont livré l'ancienne partie du BC, pas ce reste
+  const dImp=cmdReliqImport(c)?cmdDateImport(c):'';
+  const avant=a=>dImp&&(estHisto(a)||(dk(a,'Date_Entrepot')&&dk(a,'Date_Entrepot')<=dImp));
   // BC livré en plusieurs fois : le dossier en cours passe avant les dossiers clôturés / historiques
-const arrs=ids.map(id=>DATA.arr.find(a=>a.ID===id)).filter(Boolean).sort((a,b)=>(estHisto(a)-estHisto(b))||b.ID-a.ID);
+const arrs=ids.map(id=>DATA.arr.find(a=>a.ID===id)).filter(a=>a&&!avant(a)).sort((a,b)=>(estHisto(a)-estHisto(b))||b.ID-a.ID);
   return arrs[0]||null;
 }
 function cmdEtat(c){
@@ -5020,6 +5026,7 @@ function cmdEtat(c){
   if(SV.actif&&SV.livre>0&&!/^Sold/i.test(c.Statut||''))return SV.nReste>0?{k:'reliquat',lbl:`⏳ Reliquat : ${SV.nReste} article${SV.nReste>1?'s':''} à recevoir`,cls:'st-prep',ouverte:true}:{k:'asolder',lbl:'Tout livré · à solder',cls:'st-valid',ouverte:true};
   if(/^Sold/i.test(c.Statut||''))return {k:'recue',lbl:'Soldée',cls:'st-ok',ouverte:false};
   if(dk(c,'Date_Dispo_Prevue')){const dd=dk(c,'Date_Dispo_Prevue');const ret=dd<t;return {k:'dispo',lbl:`Dispo annoncée le ${fmtD(dd)}`,cls:'st-prep',ouverte:true,alerte:ret?{lvl:'a',txt:`Dispo annoncée dépassée de ${daysBetween(dd,t)} j, pas encore dans un extrait`}:null};}
+  if(cmdReliqImport(c)){const n=cmdLignes(c.ID).length;return {k:'reliquat',lbl:`⏳ Reliquat : ${n} article${n>1?'s':''} à recevoir`,cls:'st-prep',ouverte:true};}
   if(dk(c,'Date_BPA'))return {k:'bpa',lbl:imp?'BPA envoyé · dispo à confirmer':'BPA envoyé · livraison attendue',cls:'st-prep',ouverte:true};
   if(dk(c,'Date_ARC')&&/^\[ARC\] ⚠/m.test(c.Commentaire||''))return {k:'arc',lbl:'ARC reçu · BPA à envoyer',cls:'st-valid',ouverte:true,alerte:{lvl:'r',txt:'ARC différent du BC : à régler avant le BPA'}};
   if(dk(c,'Date_ARC')){const j=daysBetween(dk(c,'Date_ARC'),t);return {k:'arc',lbl:'ARC reçu · BPA à envoyer',cls:'st-valid',ouverte:true,alerte:j>=param('SEUIL_BPA_J')?{lvl:j>=2*param('SEUIL_BPA_J')?'r':'a',txt:`ARC reçu il y a ${j} j, BPA pas encore envoyé`}:null};}
