@@ -4871,6 +4871,7 @@ function arcNum(s){
   return m?cmdNombre(m[1]):null;
 }
 const arcNorm=s=>String(s||'').toUpperCase().replace(/[\s.\-\/]/g,'');
+const IMAGE_REF_FRS_MAX=15;   // Image n'accepte que 15 caractères pour la réf. fournisseur d'un article
 function arcAnalyse(pages,c){
   const rows=pages.flat();const txt=rows.map(cmdTxt);
   const nbCar=txt.join('').length;
@@ -4913,9 +4914,14 @@ function arcAnalyse(pages,c){
     if(idx<0&&toks.length){const RXT=toks.map(t=>new RegExp('(^|[^A-Z0-9])'+t.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'($|[^A-Z0-9])'));
       for(let i=0;i<rows.length;i++){if(pris.has(i))continue;const tx=rows[i].items.map(it=>String(it.s).toUpperCase().replace(/[.\-\/]/g,' ')).join(' ');const tj=arcNorm(tx);
         if(RXT.some(r=>r.test(tx))||toks.some(t=>t.length>=8&&tj.includes(t))){idx=i;break;}}}
+    // Image limite la réf. fournisseur à 15 caractères : une réf. de 15 car. sur le BC peut être le début d'une réf. plus longue sur l'ARC
+    let tronque=false;
+    if(idx<0&&String(l.Title||'').trim().length>=IMAGE_REF_FRS_MAX){const k=arcNorm(l.Title);
+      if(k.length>=10)for(let i=0;i<rows.length;i++){if(pris.has(i))continue;const it=rows[i].items.find(it=>{const n=arcNorm(it.s.split(/\s+/)[0]);return n.length>k.length&&n.startsWith(k);});
+        if(it){idx=i;tronque=true;refs.push(arcNorm(it.s.split(/\s+/)[0]));break;}}}
     if(idx>=0)toks.forEach(t=>{if(!refs.includes(t))refs.push(t);});
     const qb=l.Quantite,mb=l.Montant_HT,pb=l.Prix_Unitaire!=null?l.Prix_Unitaire*(1-(l.Remise||0)/100):(mb!=null&&qb?mb/qb:null);
-    const o={id:l.ID,ref:l.Title,ref2:l.Ref_2||'',des:l.Designation||'',qb,pb,mb,trouve:idx>=0,qa:null,pa:null,ma:null,ecarts:[]};
+    const o={id:l.ID,ref:l.Title,ref2:l.Ref_2||'',des:l.Designation||'',qb,pb,mb,trouve:idx>=0,tronque,qa:null,pa:null,ma:null,ecarts:[]};
     if(idx>=0){
       pris.add(idx);const {ns}=lireLigne(rows[idx],refs);
       if(ns.length){
@@ -4972,7 +4978,7 @@ function arcHtml(c,r){
     <div><span class="muted">ARC</span> <b>${esc(r.numArc||'?')}</b>${r.dateArc?' du '+fmtD(r.dateArc):''}</div>
     <div>${r.numTrouve?`✓ cite notre n° <b>${esc(c.Title)}</b>`:`<span style="color:var(--red)">⚠ notre n° ${esc(c.Title)} n’y figure pas : bon fichier ?</span>`}</div>
     <div><span class="muted">Livraison annoncée</span> <b>${r.dispo?fmtD(r.dispo):'non trouvée'}</b></div></div>`;
-  const lig=r.lignes.map(l=>`<tr ${l.ecarts.length||!l.trouve?'style="background:#fef2f2"':''}><td class="mono">${esc(l.ref)}${l.ref2?`<div class="muted" style="font-size:11px">${esc(l.ref2)}</div>`:''}</td><td style="font-size:12px">${esc(l.des)}</td>
+  const lig=r.lignes.map(l=>`<tr ${l.ecarts.length||!l.trouve?'style="background:#fef2f2"':''}><td class="mono">${esc(l.ref)}${l.ref2?`<div class="muted" style="font-size:11px">${esc(l.ref2)}</div>`:''}${l.tronque?`<div style="font-size:11px;color:#2563eb" title="Image limite la réf. fournisseur à ${IMAGE_REF_FRS_MAX} caractères : l’ARC porte la réf. complète">réf. coupée à ${IMAGE_REF_FRS_MAX} car. dans Image</div>`:''}</td><td style="font-size:12px">${esc(l.des)}</td>
     ${l.trouve?`<td class="r">${fmtN(l.qb,2)}</td><td class="r" ${cl(l.ecarts.includes('qte'))}>${l.qa!=null?fmtN(l.qa,2):'?'}</td><td class="r">${arcPx(l.pb)}</td><td class="r" ${cl(l.ecarts.includes('prix'))}>${arcPx(l.pa)}</td><td class="r">${arcEur(l.mb)}</td><td class="r" ${cl(l.ecarts.length)}>${arcEur(l.ma)}</td>`
     :`<td class="r">${fmtN(l.qb,2)}</td><td colspan="5" style="color:var(--red)">absent de l’ARC (ou référence différente chez le fournisseur)</td>`}</tr>`).join('');
   const plus=r.enPlus.map(x=>`<tr style="background:#fffbeb"><td class="mono">${esc(x.ref)}</td><td style="font-size:12px">${esc(x.des)} <span class="tag">en plus sur l’ARC</span></td><td colspan="5"></td><td class="r">${arcEur(x.ma)}</td></tr>`).join('');
