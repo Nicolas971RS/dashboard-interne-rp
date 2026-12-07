@@ -1133,13 +1133,18 @@ body.rp-busy,body.rp-busy *{cursor:progress!important}
         <div class="kc a"><div class="kl">⏱ Sans MàJ depuis +7j</div><div class="kv" id="kpi-devis-stale">—</div><div class="ks">À relancer</div></div>
         <div class="kc g"><div class="kl">✅ Total devis</div><div class="kv" id="kpi-devis-total">—</div><div class="ks">Toutes périodes</div></div>
       </div>
-      <div class="sh">
-        <div class="st">📄 Filtres</div>
-        <div class="fb">
-          <input class="fs" type="text" id="search-devis" placeholder="🔍 N° Devis, Devis RS, client, chantier..." oninput="renderDevisTable()" style="min-width:200px">
+      <div style="background:var(--navy);border-radius:var(--radius);padding:14px 18px;margin-bottom:14px">
+        <div style="display:flex;align-items:center;gap:12px;margin-bottom:10px">
+          <span style="font-size:20px">🔍</span>
+          <input type="text" id="search-devis" placeholder="Recherche dans les devis — N° devis, devis RS, client, contact, chantier, vendeur, montant…"
+            style="flex:1;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);border-radius:var(--radius-sm);padding:9px 14px;font-size:13.5px;color:white;font-family:var(--font-body);outline:none"
+            oninput="renderDevisTable()">
+          <button class="btn" style="border-color:rgba(255,255,255,.3);color:rgba(255,255,255,.7);background:none;white-space:nowrap" onclick="document.getElementById('search-devis').value='';renderDevisTable()">✕ Effacer</button>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:2px">
           <select class="fs" id="filter-vendeur-devis" onchange="renderDevisTable()"><option value="all">Tous les vendeurs</option></select>
           <select class="fs" id="filter-statut-devis" onchange="renderDevisTable()"><option value="all">Tous les statuts</option><option value="Nouvelle">🆕 Nouvelle</option><option value="En cours">🔵 En cours</option><option value="Devis envoyé">✉️ Devis envoyé</option><option value="Accepté">✅ Accepté</option><option value="Converti en BC">🔄 Converti en BC</option><option value="Expiré">⏰ Expiré</option><option value="Refusé">❌ Refusé</option><option value="Archivé">📁 Archivé</option></select>
-          <button class="btn" onclick="exportDevisCSV()">⬇ CSV</button>
+          <button class="btn" style="border-color:rgba(255,255,255,.3);color:rgba(255,255,255,.7);background:none" onclick="exportDevisCSV()">⬇ CSV</button>
         </div>
       </div>
 
@@ -1156,8 +1161,8 @@ body.rp-busy,body.rp-busy *{cursor:progress!important}
       </div>
       <div class="acc-body" id="acc-devis-envoye">
         <div class="tc"><table>
-          <thead><tr><th>N° Devis</th><th>Client</th><th>Chantier</th><th>Date</th><th>Devis RS</th><th>Vendeur</th><th>Statut</th><th>Dernière MàJ</th><th>Actions</th></tr></thead>
-          <tbody id="devis-envoye-body"><tr class="empty-row"><td colspan="9">Chargement...</td></tr></tbody>
+          <thead><tr><th>N° Devis</th><th>Client</th><th>Chantier</th><th>Date</th><th style="text-align:right">Montant HT</th><th>Devis RS</th><th>Vendeur</th><th>Statut</th><th>Dernière MàJ</th><th>Actions</th></tr></thead>
+          <tbody id="devis-envoye-body"><tr class="empty-row"><td colspan="10">Chargement...</td></tr></tbody>
         </table></div>
       </div>
 
@@ -1179,8 +1184,8 @@ body.rp-busy,body.rp-busy *{cursor:progress!important}
         </div>
         <div class="acc-body" id="acc-devis-archive" style="background:rgba(255,255,255,.7);border-color:#cfd8dc">
           <div class="tc"><table>
-            <thead><tr><th>N° Devis</th><th>Client</th><th>Chantier</th><th>Date</th><th>Devis RS</th><th>Vendeur</th><th>Statut</th><th>Dernière MàJ</th><th>Actions</th></tr></thead>
-            <tbody id="devis-archive-body"><tr class="empty-row"><td colspan="9">Chargement...</td></tr></tbody>
+            <thead><tr><th>N° Devis</th><th>Client</th><th>Chantier</th><th>Date</th><th style="text-align:right">Montant HT</th><th>Devis RS</th><th>Vendeur</th><th>Statut</th><th>Dernière MàJ</th><th>Actions</th></tr></thead>
+            <tbody id="devis-archive-body"><tr class="empty-row"><td colspan="10">Chargement...</td></tr></tbody>
           </table></div>
         </div>
       </div>
@@ -7478,6 +7483,21 @@ function renderDBCTable(){
   fillBody('dbc-litige-body','sd-dbc-litige-count',litige,'Aucune demande litigieuse');
 }
 
+// Montant HT d'un devis : colonne de la liste si elle existe (Montant_HT…), sinon
+// export pro forma d'Image (Devis Image), sinon la note « [IMAGE] … 12 345 € HT ».
+function montantDevis(i){
+  for(const k of['Montant_HT','Montant_x0020_HT','MontantHT','Montant','Total_HT']){
+    const raw=f(i,k);if(raw==null||raw==='')continue;
+    const v=typeof raw==='number'?raw:parseFloat(String(raw).replace(/[\s\u00a0\u202f€]/g,'').replace(',','.'));
+    if(v>0)return{v,src:'liste'};
+  }
+  const nums=[f(i,'Num_x00e9_ro_Devis','Numero_Devis','Title'),f(i,'Devis_RS')].map(s=>(String(s||'').match(/\d{6}/)||[])[0]).filter(Boolean);
+  const d=nums.length&&typeof DVI!=='undefined'&&(DVI.devis||[]).find(x=>nums.includes(String(x.num)));
+  if(d&&Number(d.montant)>0)return{v:Number(d.montant),src:'image'};
+  const m=String(f(i,'Notes_Internes')||'').match(/([\d][\d\s\u00a0\u202f.]*(?:,\d{1,2})?)\s*€\s*HT/);
+  if(m){const v=parseFloat(m[1].replace(/[\s\u00a0\u202f.]/g,'').replace(',','.'));if(v>0)return{v,src:'note'};}
+  return null;
+}
 function devisRowFull(i){
   const DEVIS_TERMINAL=['Accepté','Converti en BC','Expiré','Refusé','Archivé'];
   const st=f(i,'Statut')||'—',mod=f(i,'Modified');
@@ -7498,6 +7518,7 @@ function devisRowFull(i){
     <td class="cname">${f(i,'Client')||'—'}</td>
     <td>${getChantier(i)}</td>
     <td class="mono">${fmtDate(f(i,'Date_Devis'))}</td>
+    <td class="mono" style="text-align:right;white-space:nowrap;font-weight:700">${(()=>{const m=montantDevis(i);return m==null?'<span style="color:var(--text-muted);font-weight:400">—</span>':_escD(m.v.toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2}))+' €'+(m.src!=='liste'?`<span title="${m.src==='image'?'Montant de l’export pro forma d’Image':'Montant lu dans la note du devis'}" style="color:var(--text-muted);font-weight:400;font-size:10px"> ${m.src==='image'?'Image':'note'}</span>`:'');})()}</td>
     <td class="mono">${f(i,'Devis_RS')||'—'}</td>
     <td>${f(i,'Vendeur_Assign_x00e9_')||'—'}</td>
     <td>${bDevis(st)}</td>
@@ -7814,7 +7835,8 @@ function renderDevisTable(){
     const chantier=getChantier(i);
     const vendeur=f(i,'Vendeur_Assign_x00e9_')||'';
     const devisRS=f(i,'Devis_RS')||'';
-    return [nd,client,chantier,vendeur,devisRS].some(v=>String(v).toLowerCase().includes(q));
+    const mt=montantDevis(i);const mts=mt?[String(Math.round(mt.v)),mt.v.toLocaleString('fr-FR')]:[];
+    return [nd,client,chantier,vendeur,devisRS,f(i,'Client_Contact')||'',...mts].some(v=>String(v).toLowerCase().includes(q));
   });
   items=applySort(items,'devis-body',SORT_COLS_DEVIS);
 
@@ -7850,7 +7872,7 @@ function renderDevisTable(){
         </div>
         <div class="acc-body open" id="${accId}">
           <div class="tc"><table>
-            <thead><tr><th>N° Devis</th><th>Client</th><th>Chantier</th><th>Date</th><th>Devis RS</th><th>Vendeur</th><th>Statut</th><th>Dernière MàJ</th><th>Actions</th></tr></thead>
+            <thead><tr><th>N° Devis</th><th>Client</th><th>Chantier</th><th>Date</th><th style="text-align:right">Montant HT</th><th>Devis RS</th><th>Vendeur</th><th>Statut</th><th>Dernière MàJ</th><th>Actions</th></tr></thead>
             <tbody>${list.map(devisRowFull).join('')}</tbody>
           </table></div>
         </div>`;
@@ -7861,7 +7883,7 @@ function renderDevisTable(){
   // ── Accordéons fixes (Envoyé / Archive) ──
   const fillBody=(bodyId,countId,list,emptyMsg)=>{
     const b=document.getElementById(bodyId);
-    if(b)b.innerHTML=list.length?list.map(devisRowFull).join(''):`<tr class="empty-row"><td colspan="9">${emptyMsg}</td></tr>`;
+    if(b)b.innerHTML=list.length?list.map(devisRowFull).join(''):`<tr class="empty-row"><td colspan="10">${emptyMsg}</td></tr>`;
     const c=document.getElementById(countId);
     if(c)c.textContent=list.length;
   };
@@ -14861,6 +14883,7 @@ const SORT_COLS_DEVIS=[
   {fn:i=>getClient(i)},
   {fn:i=>getChantier(i)},
   {fn:i=>f(i,'Date_Devis')},
+  {fn:i=>(montantDevis(i)||{v:0}).v},
   {fn:i=>f(i,'Devis_RS')},
   {fn:i=>f(i,'Vendeur_Assign_x00e9_')},
   {fn:i=>f(i,'Statut')},
