@@ -7302,8 +7302,10 @@ function raVuePreparer(){
   <div class="ra-tools"><input class="search" id="raQ" placeholder="🔍 réf., désignation, réf. fournisseur…" value="${esc(RAV.q)}" style="width:260px">
     <span class="muted">Type :</span>${['',...RA_TYPES].map(t=>`<button class="chip ${RAV.type===t?'on':''}" data-ratype="${t}">${t||'Tous'}</button>`).join('')}
     ${(()=>{const n=G.reduce((s,g)=>s+raAnoFrs(g).length,0);return n||RAV.kpi==='bcmanq'?`<button class="btn sm ${RAV.kpi==='bcmanq'?'primary':''}" data-rakpi="bcmanq" style="margin-left:8px;${RAV.kpi==='bcmanq'?'':'color:#b91c1c;border-color:#fca5a5'}" title="Tous les articles dont la commande d’Image n’a pas de BC dans le portail (ou un BC soldé à tort), tous fournisseurs confondus">❓ BC à régulariser (${n})</button>`:'';})()}
+    ${ed?`<button class="btn sm" id="raBible" style="margin-left:8px" title="Excel : colonne A = réf. Réseaux Plus, colonne B = quantité. Seuls ces articles sont gardés pour les fournisseurs du fichier.">📥 Importer la bible</button><input type="file" id="raBibleFile" accept=".xlsx,.xls,.csv" style="display:none">`:''}
     <span style="flex:1"></span>${ed?`<button class="btn sm" id="raSelDus" title="Coche les fournisseurs dont le cycle est échu et qui ont des articles à commander">☑ Fournisseurs à revoir</button>${['Import','Local'].map(T=>{const X=raSelType(G,T);if(!X.length)return '';const tout=X.every(g=>RAV.sel.has(g.code));
       return `<button class="btn sm ${tout?'primary':''}" data-raseltype="${T}" title="${tout?`Décoche les ${X.length} fournisseurs ${T==='Local'?'locaux':'import'}`:`Coche les ${X.length} fournisseurs ${T==='Local'?'locaux':'import'} qui ont des articles à commander (re-clic : décoche)`}">${tout?'☑':'☐'} ${T==='Local'?'Locaux':'Import'} (${X.length})</button>`;}).join('')}<button class="btn sm" id="raSelTous" title="Coche tous les fournisseurs qui ont au moins un article à commander">☑ Tous</button><button class="btn sm ghost" id="raSelAucun">☐ Aucun</button>`:''}</div>`;
+  h+=raBibleBandeau();
   if(!G.length)return h+`<div class="card"><div class="card-b muted">Aucun article suivi${RAV.q||RAV.type?' pour ce filtre':''}.</div></div>`;
   h+=raListeKpi(G,ed);
   const GV=RAV.kpi==='du'?G.filter(g=>g.du&&g.acmd>0):G;
@@ -7401,6 +7403,66 @@ function raLigneArt(r,ed,mode,g){
     <td>${ed?`<input class="ra-in frs" data-rafrs list="dlFrs" value="${esc(E.frs)}" title="Changer de fournisseur pour cette commande seulement">`:esc(E.frs)}${mode!=='prep'&&g.frsInit?`<div class="ra-sub">au lieu de ${esc(g.frsInit)}</div>`:''}</td>
     <td style="white-space:nowrap">${dest}${pAdd}</td>
     <td class="r" data-ramt>${raEur(q*a.pu)}</td>${mode==='prep'&&ed?`<td><button class="btn sm ghost" data-raexclure="${esc(a.code)}" title="Ne plus proposer cet article (réglage Articles_Reappro)">🚫</button></td>`:''}</tr>${sub}`;
+}
+// ═══ Bible de Fabrice : Excel (A = réf. Réseaux Plus, B = quantité) → quantités de la préparation + rapport des écarts ═══
+async function raBibleImporter(file){
+  try{
+    await loadScript(XLSX_CDN);
+    const wb=XLSX.read(await file.arrayBuffer(),{type:'array'});
+    const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,defval:''});
+    const lus=[];
+    for(const r of rows){const ref=String(r[0]??'').trim(),b=String(r[1]??'').trim();
+      if(!ref||!(typeof r[1]==='number'||/^\d+([.,]\d+)?$/.test(b)))continue;   // ligne d'en-tête ou quantité vide : ignorée
+      const q=typeof r[1]==='number'?r[1]:parseFloat(b.replace(',','.'));if(q>=0)lus.push({ref,q});}
+    if(!lus.length){toast('🔴 Aucune ligne lue : colonne A = réf. Réseaux Plus, colonne B = quantité.','ko');return;}
+    const R=raLignes(),idx=new Map(R.map(r=>[r.a.code.toUpperCase(),r]));
+    const trouve=ref=>{const k=ref.toUpperCase();return idx.get(k)||(/^\d+$/.test(k)?idx.get(k.padStart(6,'0')):null);};   // Excel retire les 0 de tête (066102 → 66102)
+    const vus=new Map(),introuv=[],doubles=new Set();
+    for(const x of lus){const r=trouve(x.ref);if(!r){introuv.push(x);continue;}const k=r.a.key;if(vus.has(k))doubles.add(r.a.code);vus.set(k,{r,q:(vus.has(k)?vus.get(k).q:0)+x.q});}
+    const F=new Set([...vus.values()].map(v=>v.r.frsCode));
+    const lignes=[];
+    for(const r of R){if(!F.has(r.frsCode))continue;const b=vus.get(r.a.key),prop=r.qte;
+      if(!b&&!(prop>0))continue;
+      const st=RAV.prep.get(r.a.key)||{};st.q=b?b.q:0;RAV.prep.set(r.a.key,st);
+      lignes.push({r,bible:b?b.q:null,prop});}
+    F.forEach(f=>RAV.sel.add(f));
+    RAV.bible={fichier:file.name,quand:new Date(),lignes,introuv,doubles:[...doubles],nFrs:F.size};
+    renderReappro();
+    toast(`📥 Bible importée : ${vus.size} article${vus.size>1?'s':''} chez ${F.size} fournisseur${F.size>1?'s':''}${introuv.length?` · ${introuv.length} réf. introuvable${introuv.length>1?'s':''}`:''}`,introuv.length?'wa':'ok');
+  }catch(e){toast('🔴 '+e.message,'ko');}
+}
+function raBibleStats(B){
+  const L=B.lignes,egal=L.filter(x=>x.bible!=null&&x.prop>0&&Math.abs(x.bible-x.prop)<1e-6),diff=L.filter(x=>x.bible!=null&&x.prop>0&&Math.abs(x.bible-x.prop)>=1e-6),
+    ajout=L.filter(x=>x.bible!=null&&!(x.prop>0)),retire=L.filter(x=>x.bible==null);
+  return {egal,diff,ajout,retire};
+}
+function raBibleBandeau(){
+  const B=RAV.bible;if(!B)return '';const S=raBibleStats(B);
+  return `<div class="card" style="border-left:4px solid #2563eb;margin-bottom:10px"><div class="card-b" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+    <div><b>📥 Bible importée</b> <span class="muted">${esc(B.fichier)} · ${B.nFrs} fournisseur${B.nFrs>1?'s':''} coché${B.nFrs>1?'s':''}</span><div style="font-size:13px;margin-top:3px">
+      ✓ ${S.egal.length} identique${S.egal.length>1?'s':''} · <b style="color:#b45309">↕ ${S.diff.length} quantité${S.diff.length>1?'s':''} différente${S.diff.length>1?'s':''}</b> · ➕ ${S.ajout.length} ajouté${S.ajout.length>1?'s':''} par Fabrice · ➖ ${S.retire.length} proposé${S.retire.length>1?'s':''} par le portail, retiré${S.retire.length>1?'s':''}${B.introuv.length?` · <b style="color:#b91c1c">❓ ${B.introuv.length} réf. introuvable${B.introuv.length>1?'s':''} : ${B.introuv.map(x=>esc(x.ref)).join(', ')}</b>`:''}${B.doubles.length?` · <b style="color:#b45309">⚠ en double dans le fichier (quantités additionnées) : ${B.doubles.map(esc).join(', ')}</b>`:''}</div></div>
+    <span style="flex:1"></span><button class="btn sm" id="raBibleRap">🖨 Rapport bible / portail</button><button class="btn sm ghost" id="raBibleX" title="Masquer ce bilan (les quantités restent)">✕</button></div></div>`;
+}
+function raBibleRapport(){
+  const B=RAV.bible;if(!B)return;const S=raBibleStats(B);
+  const w=window.open('','_blank');if(!w){toast('🔴 Fenêtre bloquée : autorise les fenêtres pour ce site','ko');return;}
+  const nom=x=>raFrsNom(x.r.f,x.r.frsCode);
+  const tri=X=>X.slice().sort((a,b)=>nom(a).localeCompare(nom(b))||a.r.a.code.localeCompare(b.r.a.code));
+  const tab=(titre,expl,X,avecEcart)=>X.length?`<h2>${titre} (${X.length})</h2><p class="m">${expl}</p><table><thead><tr><th>Fournisseur</th><th>Réf.</th><th>Désignation</th><th class="r">Stock</th><th class="r">Dispo</th><th class="r">Ventes/mois</th><th class="r">Couv. (mois)</th><th class="r">Portail</th><th class="r">Fabrice</th>${avecEcart?'<th class="r">Écart</th>':''}</tr></thead><tbody>
+    ${tri(X).map(x=>{const e=(x.bible||0)-(x.prop||0);return `<tr><td>${esc(nom(x))}</td><td class="mono">${esc(x.r.a.code)}</td><td>${esc(x.r.a.lib||'')}</td><td class="r">${raN0(x.r.a.stock)}</td><td class="r">${raN0(x.r.dispo)}</td><td class="r">${raN0(x.r.moyMois)}</td><td class="r">${x.r.couv==null?'—':fmtN(Math.max(0,x.r.couv),1)}</td><td class="r">${x.prop>0?raN0(x.prop):'—'}</td><td class="r"><b>${x.bible!=null?raN0(x.bible):'—'}</b></td>${avecEcart?`<td class="r" style="color:${e>0?'#1d4ed8':'#b91c1c'}">${e>0?'+':''}${raN0(e)}</td>`:''}</tr>`;}).join('')}</tbody></table>`:'';
+  w.document.write(`<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>Bible / portail — ${fmtD(todayKey())}</title><style>
+    body{font-family:Arial,sans-serif;font-size:11px;margin:18px;color:#111}h1{font-size:17px;margin:0 0 4px}h2{font-size:13px;margin:16px 0 2px}.m{color:#555;margin:0 0 6px}
+    table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccc;padding:3px 5px;text-align:left}th{background:#f1f5f9}.r{text-align:right}.mono{font-family:monospace}
+    .res{display:flex;gap:18px;margin:8px 0;font-size:12px}@media print{h2{break-after:avoid}tr{break-inside:avoid}}</style></head><body>
+    <h1>Réappro Import — choix de Fabrice comparés au calcul du portail</h1><p class="m">Bible : ${esc(B.fichier)} · ${B.nFrs} fournisseur${B.nFrs>1?'s':''} · imprimé le ${fmtD(todayKey())} · stock Image ${esc(RAV.exp&&RAV.exp.date?fmtD(RAV.exp.date):'')}</p>
+    <div class="res"><span>✓ ${S.egal.length} identiques</span><span>↕ ${S.diff.length} différents</span><span>➕ ${S.ajout.length} ajoutés par Fabrice</span><span>➖ ${S.retire.length} retirés</span>${B.introuv.length?`<span>❓ ${B.introuv.length} réf. introuvables</span>`:''}</div>
+    ${tab('↕ Quantités différentes','Le portail et Fabrice commandent tous les deux, mais pas la même quantité. Écart = Fabrice − portail.',S.diff,true)}
+    ${tab('➕ Ajoutés par Fabrice','Dans la bible, mais le portail ne proposait rien (stock jugé suffisant, ou article peu vendu).',S.ajout,false)}
+    ${tab('➖ Proposés par le portail, absents de la bible','Le portail proposait une commande ; Fabrice ne l’a pas retenue. Mis à 0 dans la préparation.',S.retire,false)}
+    ${B.introuv.length?`<h2>❓ Références introuvables (${B.introuv.length})</h2><p class="m">Absentes de l’export Image : faute de frappe, ou ancien code.</p><table><thead><tr><th>Réf. dans la bible</th><th class="r">Qté</th></tr></thead><tbody>${B.introuv.map(x=>`<tr><td class="mono">${esc(x.ref)}</td><td class="r">${raN0(x.q)}</td></tr>`).join('')}</tbody></table>`:''}
+    ${tab('✓ Identiques','Même quantité des deux côtés.',S.egal,false)}
+    <script>window.onload=()=>window.print();<\/script></body></html>`);
+  w.document.close();
 }
 function raSelection(){
   const rows=raLignes();const L=[];
@@ -7979,6 +8041,9 @@ document.addEventListener('click',e=>{
   if((b=c('[data-raouv]'))){const k=b.dataset.raouv;RAV.ouv=RAV.ouv===k?null:k;renderReappro();return;}
   if((b=c('#raEnvoyer'))){raEnvoyer();return;}
   if((b=c('#raSelDus'))){raGroupes(raLignes()).filter(g=>g.du&&g.acmd>0&&!g.revue).forEach(g=>RAV.sel.add(g.code));renderReappro();return;}
+  if((b=c('#raBible'))){const i=$('raBibleFile');if(i){i.value='';i.click();}return;}
+  if((b=c('#raBibleRap'))){raBibleRapport();return;}
+  if((b=c('#raBibleX'))){RAV.bible=null;renderReappro();return;}
   if((b=c('[data-raseltype]'))){const X=raSelType(raGroupes(raLignes()),b.dataset.raseltype);const tout=X.every(g=>RAV.sel.has(g.code));X.forEach(g=>tout?RAV.sel.delete(g.code):RAV.sel.add(g.code));renderReappro();return;}
   if((b=c('#raSelTous'))){raGroupes(raLignes()).filter(g=>!g.revue).forEach(g=>RAV.sel.add(g.code));renderReappro();return;}
   if((b=c('#raSelAucun'))){RAV.sel.clear();renderReappro();return;}
@@ -8008,7 +8073,8 @@ document.addEventListener('click',e=>{
 document.addEventListener('change',e=>{
   const t=e.target;if(!t.closest||!t.closest('#raBox'))return;
   if(t.id==='raUp'){raDeposer(t.files&&t.files[0]);t.value='';return;}
-  if(t.id==='raFic'){const f=(RAV.fic||[]).find(x=>x.path===t.value);if(f){RAV.prep.clear();raOuvrirExport(f.path,f.nom,f.date);}return;}
+  if(t.id==='raBibleFile'){const f=t.files&&t.files[0];if(f)raBibleImporter(f);return;}
+  if(t.id==='raFic'){const f=(RAV.fic||[]).find(x=>x.path===t.value);if(f){RAV.prep.clear();RAV.bible=null;raOuvrirExport(f.path,f.nom,f.date);}return;}
   if(t.dataset.rasel!==undefined){t.checked?RAV.sel.add(t.dataset.rasel):RAV.sel.delete(t.dataset.rasel);raMajPied();return;}
   if(t.id==='raArtFrs'){RAV.artFrs=t.value;RAV.artLim=300;renderReappro();return;}
   if(t.dataset.rapqa!==undefined){const id=+t.dataset.rapqa;const v=t.value.trim();const n=v===''?0:parseNum(v);RAV.adj.set(id,n>0?n:0);renderReappro();return;}
