@@ -1569,7 +1569,7 @@ async function arcControlerDossier(){
   renderArts();
   const lab={ok:'<span class="art-b ok">✓ conforme</span>',ecart:'',sans:'<span class="art-b mute">aucun ARC joint</span>',scan:'<span class="art-b warn">ARC scanné : illisible</span>',err:''};
   const ligne=x=>{let d=lab[x.etat];
-    if(x.etat==='ecart'){const L=x.r.lignes.filter(l=>l.ecarts.length||!l.trouve);d=`<span class="art-b ko">⚠ ${L.length} article${L.length>1?'s':''}</span> <span class="muted" style="font-size:12px">${esc(L.slice(0,4).map(l=>l.ref2||l.ref).join(', '))}${L.length>4?'…':''}${x.r.ecartTotal?` · total ${x.r.ecartTotal>0?'+':''}${fmtN(x.r.ecartTotal,2)} €`:''}</span>`;}
+    if(x.etat==='ecart'){const L=x.r.lignes.filter(l=>l.ecarts.length||!l.trouve);d=`<span class="art-b ko">⚠ ${L.length} article${L.length>1?'s':''}</span> <span class="muted" style="font-size:12px">${esc(L.slice(0,4).map(l=>l.ref2||l.ref).join(', '))}${L.length>4?'…':''}${x.r.ecartReste?` · total ${x.r.ecartReste>0?'+':''}${fmtN(x.r.ecartReste,2)} €`:''}</span>`;}
     if(x.etat==='err')d=`<span class="art-b ko">erreur</span> <span class="muted" style="font-size:12px">${esc(x.msg)}</span>`;
     return `<tr><td><b>${esc(nomCourtTxt(x.c.Fournisseur))}</b></td><td class="mono">${esc(x.c.Title)}</td><td>${d}</td></tr>`;};
   const n=k=>res.filter(x=>x.etat===k).length;
@@ -4966,8 +4966,12 @@ function arcAnalyse(pages,c){
       if(o.qa!=null&&qb!=null&&Math.abs(o.qa-qb)>0.001)o.ecarts.push('qte');
       // ARC ramené du mètre à la pièce : les centimes d'arrondi du fournisseur ne sont pas des écarts
       const tolP=o.conv?(o.conv.paquet?Math.max(0.0005,pb*0.005):Math.max(0.02,pb*0.002)):Math.max(0.01,pb*0.001),tolM=o.conv?Math.max(0.05,(mb||0)*0.002):0.05;
-      if(o.pa!=null&&pb!=null&&Math.abs(o.pa-pb)>tolP)o.ecarts.push('prix');
-      if(o.ma!=null&&mb!=null&&Math.abs(o.ma-mb)>tolM&&!o.ecarts.length)o.ecarts.push('mtt');
+      // Image arrondit le prix d'achat à 2 décimales (0,0656 devient 0,07) : si le prix ARC arrondi = prix BC, ce n'est pas un écart de prix ;
+      // on garde la différence de montant pour l'afficher (c'est ce qui sera facturé)
+      const arr=o.pa!=null&&pb!=null&&Math.abs(o.pa-pb)>tolP&&Math.abs(Math.round(pb*100)-pb*100)<1e-6&&Math.round(o.pa*100)===Math.round(pb*100);
+      if(arr){const q=o.qa!=null?o.qa:qb,ma=o.ma!=null?o.ma:Math.round(o.pa*q*100)/100;o.arrondi={ma,d:Math.round((ma-(mb!=null?mb:pb*q))*100)/100};}
+      if(o.pa!=null&&pb!=null&&Math.abs(o.pa-pb)>tolP&&!arr)o.ecarts.push('prix');
+      if(o.ma!=null&&mb!=null&&Math.abs(o.ma-mb)>tolM&&!o.ecarts.length&&!arr)o.ecarts.push('mtt');
     }
     r.lignes.push(o);
   }
@@ -4984,8 +4988,7 @@ function arcAnalyse(pages,c){
   const L=r.lignes;
   r.nbEcarts=L.filter(l=>l.ecarts.length).length;r.nbAbsents=L.filter(l=>!l.trouve).length;
   r.totalBC=c.Montant_HT!=null?c.Montant_HT:Math.round(L.reduce((s,l)=>s+(l.mb||0),0)*100)/100;
-  r.ecartTotal=r.totalHT!=null&&r.totalBC!=null?Math.round((r.totalHT-r.totalBC)*100)/100:null;
-  r.conforme=r.numTrouve&&!r.nbEcarts&&!r.nbAbsents&&(r.ecartTotal==null||Math.abs(r.ecartTotal)<0.05)&&!r.enPlus.some(x=>x.ma);
+  arcBilan(r);
   return r;
 }
 // Plusieurs ARC pour un même BC : chaque ligne du BC prend l'ARC (le plus récent) qui la confirme ; le total additionne les ARC qui confirment au moins une ligne
@@ -5000,9 +5003,16 @@ function arcFusion(R,c){
   const refsBC=new Set(lignes.filter(l=>l.trouve).map(l=>arcNorm(l.ref)));
   r.enPlus=[];U.forEach(x=>x.r.enPlus.forEach(e=>{if(!refsBC.has(arcNorm(e.ref))&&!r.enPlus.some(y=>arcNorm(y.ref)===arcNorm(e.ref)))r.enPlus.push(e);}));
   r.nbEcarts=lignes.filter(l=>l.ecarts.length).length;r.nbAbsents=lignes.filter(l=>!l.trouve).length;
-  r.ecartTotal=r.totalHT!=null&&r.totalBC!=null?Math.round((r.totalHT-r.totalBC)*100)/100:null;
-  r.conforme=r.numTrouve&&!r.nbEcarts&&!r.nbAbsents&&(r.ecartTotal==null||Math.abs(r.ecartTotal)<0.05)&&!r.enPlus.some(x=>x.ma);
+  arcBilan(r);
   return r;
+}
+// Total et conformité ; l'écart venant de l'arrondi des prix dans Image est mis à part
+function arcBilan(r){
+  const L=r.lignes;
+  r.ecartArrondi=Math.round(L.filter(l=>l.trouve&&l.arrondi).reduce((t,l)=>t+l.arrondi.d,0)*100)/100;
+  r.ecartTotal=r.totalHT!=null&&r.totalBC!=null?Math.round((r.totalHT-r.totalBC)*100)/100:null;
+  r.ecartReste=r.ecartTotal==null?0:Math.round((r.ecartTotal-r.ecartArrondi)*100)/100;
+  r.conforme=r.numTrouve&&!r.nbEcarts&&!r.nbAbsents&&Math.abs(r.ecartReste)<0.05&&!r.enPlus.some(x=>x.ma);
 }
 async function cmdControleArc(c,buf){return arcAnalyse(await cmdRangees(buf),c);}
 const arcEur=v=>v==null?'—':fmtEur(v);
@@ -5010,13 +5020,15 @@ const arcPx=v=>v==null?'—':fmtN(v,v%1&&String(v).split('.')[1]?.length>2?4:2);
 function arcResume(r){
   if(!r.texte)return '';
   const p=[];
-  if(r.conforme)p.push('conforme au BC');
+  const arrTxt=r.ecartArrondi?`prix arrondi par Image, facture attendue ${r.ecartArrondi>0?'+':''}${fmtEur(r.ecartArrondi)} vs BC`:'';
+  if(r.conforme){p.push('conforme au BC');if(arrTxt)p.push(arrTxt);}
   else{
     if(!r.numTrouve)p.push('notre n° de commande absent de l’ARC');
     r.lignes.filter(l=>l.ecarts.length).forEach(l=>{const x=[];if(l.ecarts.includes('qte'))x.push(`qté ${fmtN(l.qa,2)} au lieu de ${fmtN(l.qb,2)}`);if(l.ecarts.includes('prix'))x.push(`prix ${arcPx(l.pa)} au lieu de ${arcPx(l.pb)}`);if(l.ecarts.includes('mtt'))x.push(`montant ${arcEur(l.ma)} au lieu de ${arcEur(l.mb)}`);p.push(`${l.ref} ${x.join(', ')}`);});
     r.lignes.filter(l=>!l.trouve).forEach(l=>p.push(`${l.ref} absent de l’ARC`));
     r.enPlus.filter(x=>x.ma).forEach(x=>p.push(`${x.ref} en plus sur l’ARC (${arcEur(x.ma)})`));
-    if(r.ecartTotal&&Math.abs(r.ecartTotal)>=0.05)p.push(`total ${arcEur(r.totalHT)} (${r.ecartTotal>0?'+':''}${fmtEur(r.ecartTotal)} vs BC)`);
+    if(arrTxt)p.push(arrTxt);
+    if(r.ecartTotal&&Math.abs(r.ecartReste)>=0.05)p.push(`total ${arcEur(r.totalHT)} (${r.ecartTotal>0?'+':''}${fmtEur(r.ecartTotal)} vs BC)`);
   }
   return `[ARC] ${r.conforme?'✓':'⚠'} ${r.numArc?r.numArc+' ':''}${r.dateArc?'du '+fmtD(r.dateArc)+' ':''}: ${p.join(' ; ')}${r.dispo?' · livraison annoncée '+fmtD(r.dispo):''}`;
 }
@@ -5027,14 +5039,15 @@ function arcHtml(c,r){
     <div><span class="muted">ARC</span> <b>${esc(r.numArc||'?')}</b>${r.dateArc?' du '+fmtD(r.dateArc):''}</div>
     <div>${r.numTrouve?`✓ cite notre n° <b>${esc(c.Title)}</b>`:`<span style="color:var(--red)">⚠ notre n° ${esc(c.Title)} n’y figure pas : bon fichier ?</span>`}</div>
     <div><span class="muted">Livraison annoncée</span> <b>${r.dispo?fmtD(r.dispo):'non trouvée'}</b></div></div>`;
-  const lig=r.lignes.map(l=>`<tr ${l.ecarts.length||!l.trouve?'style="background:#fef2f2"':''}><td class="mono">${esc(l.ref)}${l.ref2?`<div class="muted" style="font-size:11px">${esc(l.ref2)}</div>`:''}${l.arc?`<div class="muted" style="font-size:11px">confirmé par « ${esc(l.arc)} »</div>`:''}${l.conv?(l.conv.paquet?`<div style="font-size:11px;color:#2563eb" title="Le fournisseur confirme par paquets : quantité et prix ramenés à la pièce pour la comparaison">ARC par paquets : ${fmtN(l.conv.qa)} × ${fmtN(l.conv.paquet)} à ${fmtN(l.conv.pa,4)} € le paquet = ${fmtN(l.qa)} pièces à ${fmtN(l.pa,4)} €</div>`:`<div style="font-size:11px;color:#2563eb" title="Le fournisseur confirme au mètre : quantité et prix ramenés à la pièce pour la comparaison">ARC au mètre : ${fmtN(l.conv.qa)} m à ${fmtN(l.conv.pa,3)} €/m = ${fmtN(l.qa)} pièce${l.qa>1?'s':''} de ${fmtN(l.conv.f,2)} m</div>`):''}${l.tronque?`<div style="font-size:11px;color:#2563eb" title="Image limite la réf. fournisseur à ${IMAGE_REF_FRS_MAX} caractères : l’ARC porte la réf. complète">réf. coupée à ${IMAGE_REF_FRS_MAX} car. dans Image</div>`:''}</td><td style="font-size:12px">${esc(l.des)}</td>
+  const lig=r.lignes.map(l=>`<tr ${l.ecarts.length||!l.trouve?'style="background:#fef2f2"':''}><td class="mono">${esc(l.ref)}${l.ref2?`<div class="muted" style="font-size:11px">${esc(l.ref2)}</div>`:''}${l.arc?`<div class="muted" style="font-size:11px">confirmé par « ${esc(l.arc)} »</div>`:''}${l.conv?(l.conv.paquet?`<div style="font-size:11px;color:#2563eb" title="Le fournisseur confirme par paquets : quantité et prix ramenés à la pièce pour la comparaison">ARC par paquets : ${fmtN(l.conv.qa)} × ${fmtN(l.conv.paquet)} à ${fmtN(l.conv.pa,4)} € le paquet = ${fmtN(l.qa)} pièces à ${fmtN(l.pa,4)} €</div>`:`<div style="font-size:11px;color:#2563eb" title="Le fournisseur confirme au mètre : quantité et prix ramenés à la pièce pour la comparaison">ARC au mètre : ${fmtN(l.conv.qa)} m à ${fmtN(l.conv.pa,3)} €/m = ${fmtN(l.qa)} pièce${l.qa>1?'s':''} de ${fmtN(l.conv.f,2)} m</div>`):''}${l.trouve&&l.arrondi?`<div style="font-size:11px;color:#2563eb" title="Image n'accepte que 2 décimales pour le prix d'achat">Prix réel ${fmtN(l.pa,4)} € arrondi à ${fmtN(l.pb,2)} € dans Image : pas un écart de prix. Facture attendue ${arcEur(l.arrondi.ma)} (${l.arrondi.d>0?'+':''}${fmtEur(l.arrondi.d)})</div>`:''}${l.tronque?`<div style="font-size:11px;color:#2563eb" title="Image limite la réf. fournisseur à ${IMAGE_REF_FRS_MAX} caractères : l’ARC porte la réf. complète">réf. coupée à ${IMAGE_REF_FRS_MAX} car. dans Image</div>`:''}</td><td style="font-size:12px">${esc(l.des)}</td>
     ${l.trouve?`<td class="r">${fmtN(l.qb,2)}</td><td class="r" ${cl(l.ecarts.includes('qte'))}>${l.qa!=null?fmtN(l.qa,2):'?'}</td><td class="r">${arcPx(l.pb)}</td><td class="r" ${cl(l.ecarts.includes('prix'))}>${arcPx(l.pa)}</td><td class="r">${arcEur(l.mb)}</td><td class="r" ${cl(l.ecarts.length)}>${arcEur(l.ma)}</td>`
     :`<td class="r">${fmtN(l.qb,2)}</td><td colspan="5" style="color:var(--red)">absent de l’ARC (ou référence différente chez le fournisseur)</td>`}</tr>`).join('');
   const plus=r.enPlus.map(x=>`<tr style="background:#fffbeb"><td class="mono">${esc(x.ref)}</td><td style="font-size:12px">${esc(x.des)} <span class="tag">en plus sur l’ARC</span></td><td colspan="5"></td><td class="r">${arcEur(x.ma)}</td></tr>`).join('');
   const dt=r.ecartTotal;
   return `${tete}<div class="tblwrap" style="max-height:330px"><table class="ltable" style="min-width:0;font-size:12.5px"><thead><tr><th>Réf.</th><th>Désignation (BC)</th><th class="r">Qté BC</th><th class="r">Qté ARC</th><th class="r">Prix BC</th><th class="r">Prix ARC</th><th class="r">Mtt BC</th><th class="r">Mtt ARC</th></tr></thead>
-    <tbody>${lig}${plus}</tbody><tfoot><tr><td colspan="6" class="r"><b>Total HT</b></td><td class="r"><b>${arcEur(r.totalBC)}</b></td><td class="r" ${cl(dt&&Math.abs(dt)>=0.05)}><b>${arcEur(r.totalHT)}</b></td></tr></tfoot></table></div>
-    <div style="margin-top:10px;font-weight:600;color:${r.conforme?'var(--green)':'var(--red)'}">${r.conforme?'✓ ARC conforme au BC.':`⚠ ${[r.nbEcarts?r.nbEcarts+' ligne(s) en écart':'',r.nbAbsents?r.nbAbsents+' ligne(s) non retrouvée(s)':'',dt&&Math.abs(dt)>=0.05?`total ${dt>0?'+':''}${fmtEur(dt)}`:''].filter(Boolean).join(' · ')||'à vérifier'} : à régler avec le fournisseur avant le BPA (et mettre Image à jour si son prix est le bon).`}</div>
+    <tbody>${lig}${plus}</tbody><tfoot><tr><td colspan="6" class="r"><b>Total HT</b></td><td class="r"><b>${arcEur(r.totalBC)}</b></td><td class="r" ${cl(dt&&Math.abs(r.ecartReste)>=0.05)}><b>${arcEur(r.totalHT)}</b></td></tr></tfoot></table></div>
+    <div style="margin-top:10px;font-weight:600;color:${r.conforme?'var(--green)':'var(--red)'}">${r.conforme?'✓ ARC conforme au BC.':`⚠ ${[r.nbEcarts?r.nbEcarts+' ligne(s) en écart':'',r.nbAbsents?r.nbAbsents+' ligne(s) non retrouvée(s)':'',dt&&Math.abs(r.ecartReste)>=0.05?`total ${dt>0?'+':''}${fmtEur(dt)}`:''].filter(Boolean).join(' · ')||'à vérifier'} : à régler avec le fournisseur avant le BPA (et mettre Image à jour si son prix est le bon).`}</div>
+    ${r.ecartArrondi?`<div style="font-size:12.5px;margin-top:4px;color:#2563eb">ℹ Prix arrondi à 2 décimales dans Image : la facture devrait faire ${r.ecartArrondi>0?'+':''}${fmtEur(r.ecartArrondi)} par rapport au BC. Ce n’est pas un écart à régler avec le fournisseur.</div>`:''}
     ${r.lignes.some(l=>l.trouve&&(l.ecarts.includes('qte')))?'<div class="muted" style="font-size:12px;margin-top:4px">Un écart de quantité peut venir d’une unité différente (mètres au lieu de barres, carton au lieu de pièce).</div>':''}`;
 }
 
