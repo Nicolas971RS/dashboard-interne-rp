@@ -1531,7 +1531,8 @@ function arcLigne(l,c){
 }
 function arcCellHtml(a){
   if(!a)return '<td class="arc-c"></td>';
-  const rt=a.rattrape?`<span class="arc-b mute" title="L’ARC annonçait ${fmtQ(a.rattrape.qa)} ; le fournisseur a finalement livré la quantité du BC : plus rien à réclamer">ARC ${fmtQ(a.rattrape.qa)} · livré ${fmtQ(a.rattrape.livre)} ✓</span>`:'';
+  // livraison = BC : on n'affiche que ✓ ; l'ancienne quantité de l'ARC reste lisible au survol
+  const rt=a.rattrape?`<span class="arc-ok" title="Conforme : livré ${fmtQ(a.rattrape.livre)}, la quantité du BC (l’ARC en annonçait ${fmtQ(a.rattrape.qa)})">✓</span>`:'';
   if(a.etat==='ok')return `<td class="arc-c">${rt||'<span class="arc-ok" title="Conforme à l’ARC">✓</span>'}</td>`;
   if(a.etat==='absent')return '<td class="arc-c"><span class="arc-b ko">absent de l’ARC</span></td>';
   const p=[];
