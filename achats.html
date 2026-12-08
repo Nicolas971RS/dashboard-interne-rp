@@ -7813,6 +7813,29 @@ async function raSupprimerTest(id){
   try{for(const l of daLignes(id))await spDelete('Lignes_Demande_Achat',l.ID,l);await spDelete('Demandes_Achat',id,d);raResetDecision();busyOff();await reloadAll();renderReappro();toast('✓ Test supprimé','ok');}
   catch(e){busyOff();toast('🔴 '+e.message,'ko');await reloadAll();}
 }
+// Commande validée trop vite : tant qu'aucun BC Image n'y est relié, on la remet « à valider » (Fabrice reçoit le mail) ou on la reprend pour corriger
+async function raAnnulerValidation(id){
+  const d=(DATA.da||[]).find(x=>x.ID===id);if(!d)return;
+  if(daLignes(id).some(l=>l.N_Commande)){toast('Un BC Image est déjà relié à cette commande : corrige avec les ajustements, ou annule le BC dans Image d’abord.','ko');return;}
+  const ok=await showConfirm('↩ Annuler la validation',`<div style="font-size:13px"><b>${esc(d.Title)}</b>, validée par ${esc(d.Valide_Par||'?')} le ${fmtD(dk(d,'Date_Validation'))}, sort de « À passer dans Image ».</div>
+    <label class="reg-o" style="margin-top:10px"><input type="radio" name="raAvT" value="fab" checked><span><b>La renvoyer à Fabrice</b><br><span class="muted" style="font-size:12px">Elle repasse « à valider » : il reçoit de nouveau le mail et la revoit ligne par ligne.</span></span></label>
+    <label class="reg-o" style="margin-top:4px"><input type="radio" name="raAvT" value="moi"><span><b>La reprendre pour la corriger</b><br><span class="muted" style="font-size:12px">Elle revient dans « Valider » en mode correction : tu changes les quantités, puis « Renvoyer à Fabrice » (ou « Abandonner »).</span></span></label>
+    <div class="f" style="margin-top:10px"><label>Motif (gardé dans l’historique)</label><input id="raAvM" placeholder="ex. validée sans vérification, quantités à revoir"></div>
+    <div class="rx-ban warn" style="margin-top:8px">Préviens Patricia : elle a reçu le mail « à commander ». Elle ne doit rien saisir dans Image.</div>`,'↩ Annuler la validation','danger');
+  if(!ok)return;
+  const t=(document.querySelector('input[name="raAvT"]:checked')||{}).value||'fab',m=String(($('raAvM')||{}).value||'').trim()||'validation annulée';
+  const u=raUser();const ligne=`[Réappro] Validation du ${fmtD(dk(d,'Date_Validation'))} par ${d.Valide_Par||'?'} annulée le ${fmtD(todayKey())} par ${u} : ${m}`;
+  const com=_trunc([ligne,String(d.Commentaire||'')].filter(Boolean).join('\n'),2000);
+  busyOn('Enregistrement…');
+  try{
+    const res=daLignes(id).map(l=>raLigneResume(l));
+    const body=t==='fab'?raSansMail(d,{Statut:'À valider',Valide_Par:null,Date_Validation:null,Commentaire:com,Notif:'À valider',Resume_Notif:raResumeHtml(d,res,`<b>${esc(u)}</b> a annulé la validation de la commande de réapprovisionnement : <b>à revalider</b>.`,'Motif : <b>'+esc(m)+'</b>')})
+      :{Statut:'Refusée',Valide_Par:null,Date_Validation:toSP(todayKey()),Commentaire:com};
+    await spPatch('Demandes_Achat',id,body,d);Object.assign(d,body);
+    raResetDecision();busyOff();await reloadAll();RAV.vue='valider';RAV.revue=id;renderReappro();raBadge();
+    toast(t==='fab'?`✓ ${d.Title} renvoyée à la validation`:`✓ ${d.Title} reprise : corrige puis renvoie à Fabrice`,'ok');
+  }catch(e){busyOff();toast('🔴 '+e.message,'ko');await reloadAll();}
+}
 async function raAbandonner(id){
   const d=(DATA.da||[]).find(x=>x.ID===id);if(!d)return;
   if(!await showConfirm('Abandonner',`Abandonner la commande de réapprovisionnement <b>${esc(d.Title)}</b> ? Elle passe « Annulée ».`,'🗑 Abandonner','danger'))return;
@@ -7835,7 +7858,7 @@ function raVuePasser(D){
     return `<div class="card"><div class="card-b"><div class="ra-rh"><div><h3 style="margin:0">📤 ${esc(d.Title)} ${raEstTest(d)?'<span class="ra-e" style="color:#b45309;background:#fff7ed">TEST</span> ':''}<span class="st ${daEtat(d).cls}">${esc(daEtat(d).lbl)}</span></h3>
       <div class="muted" style="font-size:12.5px">Validée par <b>${esc(d.Valide_Par||'?')}</b> le ${fmtD(dk(d,'Date_Validation'))} · ${esc(d.Transport||'')} · ${G.length} fournisseur${G.length>1?'s':''}</div>
       ${hist.map(x=>`<div class="pay-com">✏️ ${esc(x)}</div>`).join('')}</div>
-      <div style="display:flex;gap:6px">${raEstTest(d)&&peutImporter()?`<button class="btn sm ghost" style="color:#b91c1c" data-rasuptest="${d.ID}">🗑 Supprimer ce test</button>`:''}<button class="btn sm" data-raimp="${d.ID}" title="Fiche de saisie : une commande par bloc, cases de suivi">🖨 Fiche de saisie</button>${ed?raBoutonsTous(d):''}</div></div>
+      <div style="display:flex;gap:6px">${ed&&!daLignes(d.ID).some(l=>l.N_Commande)?`<button class="btn sm ghost" style="color:#b91c1c" data-raannval="${d.ID}" title="Validée trop vite : la remettre à Fabrice, ou la reprendre pour corriger (rien n’est encore passé dans Image)">↩ Annuler la validation</button>`:''}${raEstTest(d)&&peutImporter()?`<button class="btn sm ghost" style="color:#b91c1c" data-rasuptest="${d.ID}">🗑 Supprimer ce test</button>`:''}<button class="btn sm" data-raimp="${d.ID}" title="Fiche de saisie : une commande par bloc, cases de suivi">🖨 Fiche de saisie</button>${ed?raBoutonsTous(d):''}</div></div>
       ${G.map(g=>{const k=d.ID+'|'+g.k;const B=raBlocs(d,g);const split=B.length>1;const both=raADeuxCats(g);
         const tr=RAV.transit.has(k)?RAV.transit.get(k):((g.f&&g.f.Code_Transitaire)||'');
         const ajouts=(RAV.adjAdd.get(d.ID)||[]).map((x,i)=>({...x,i})).filter(x=>String(x.gk)===String(g.k));
@@ -8174,6 +8197,7 @@ document.addEventListener('click',e=>{
   if((b=c('#raRenvoyer'))){raRenvoyer(+b.dataset.raid);return;}
   if((b=c('#raRenvoyerF'))){raRenvoyerFabrice(+b.dataset.raid);return;}
   if((b=c('#raAbandon'))){raAbandonner(+b.dataset.raid);return;}
+  if((b=c('[data-raannval]'))){raAnnulerValidation(+b.dataset.raannval);return;}
   if((b=c('[data-raimp]'))){raImprimer(+b.dataset.raimp);return;}
   if((b=c('[data-raxlstous]'))){const [i,cat]=b.dataset.raxlstous.split('|');raExcelTous(+i,cat||null);return;}
   if((b=c('[data-raxls]'))){const k=b.dataset.raxls;raExcel(+k.split('|')[0],k,b.dataset.ratyp||null);return;}
