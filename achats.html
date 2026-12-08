@@ -5178,6 +5178,16 @@ async function cmdEnregistrer(r,path,existante,opt){
   await spPatch('Commandes_Frs',id,body,existante);Object.assign(existante,body);
   return {id,fr};
 }
+// PDF à relire pour un BC : son lien enregistré, ou — s'il a été renommé, déplacé ou remplacé — la version la plus récente du même n° dans « Bon de commande »
+async function cmdPdfActuel(c){
+  const n=cmdNum(c.Title),F=await cmdFichiers(true);
+  const L=(F.liste||[]).filter(f=>f.num===n).sort((a,b)=>String(b.date).localeCompare(String(a.date)));
+  const lien=String(c.Lien_BC||'');
+  if(F.err||(lien&&F.D&&!lien.startsWith(F.D)))return lien;   // dossier illisible, ou BC rangé ailleurs : on garde le lien
+  if(lien&&L.some(f=>f.path===lien||facNom(f.path)===facNom(lien)))return L.find(f=>facNom(f.path)===facNom(lien)&&(!L[0].date||f.date>=L[0].date))?.path||L[0].path;
+  if(L.length){toast(`📄 « ${facNom(lien)||'PDF'} » introuvable : je relis « ${L[0].nom} », la version la plus récente du BC ${n}.`,'ok');return L[0].path;}
+  throw new Error(`Le PDF du BC ${n} n’est plus dans le dossier « Bon de commande »${lien?` (« ${facNom(lien)} » a été renommé, déplacé ou supprimé)`:''}. Dépose le nouveau PDF du BC dans ce dossier, puis clique de nouveau « Relire le BC ».`);
+}
 async function cmdImporter(path,silencieux,demander){
   const buf=await spFileGet(path);
   const r=await cmdLirePdf(buf);
@@ -5521,7 +5531,7 @@ document.addEventListener('click',async e=>{
     else if(a==='solde'){const s=/^Sold/i.test(c.Statut||'');try{await spPatch('Commandes_Frs',id,{Statut:s?'Commandée':'Soldée'},c);c.Statut=s?'Commandée':'Soldée';if(!s)CMDV.ouvert=null;toast(s?'Commande remise en suivi':`✓ Commande ${c.Title} soldée`,'ok');renderCommandes();}catch(er){toast('🔴 '+er.message,'ko');}}
     else if(a==='ctrl')cmdRecontroler(id);
     else if(a==='annul')cmdMaj(id,{Annulee:c.Annulee==='Oui'?'Non':'Oui'},c.Annulee==='Oui'?'Commande réactivée':'Commande annulée');
-    else if(a==='relire'){try{await cmdImporter(c.Lien_BC,false,true);await reloadAll();setTab('commandes');if(typeof daRapprocherTout==='function')await daRapprocherTout();}catch(er){toast('🔴 '+er.message,'ko');}}
+    else if(a==='relire'){try{await cmdImporter(await cmdPdfActuel(c),false,true);await reloadAll();setTab('commandes');if(typeof daRapprocherTout==='function')await daRapprocherTout();}catch(er){toast('🔴 '+er.message,'ko');}}
     return;}
   const pd=e.target.closest('[data-cmdpjdel]');
   if(pd){e.preventDefault();const id=CMDV.ouvert;const c=cmdById(id);const n=pd.dataset.cmdpjdel;if(!c)return;
