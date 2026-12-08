@@ -1734,7 +1734,7 @@ function rxGroupe(g){
   const extra=lines.filter(l=>!ids.has(n0(l.ID_Ligne_Cmd)));
   const fait=sess.Statut===RX_FAIT,cours=sess.Statut==='En cours de scan';
   const aVerif=[...byCmd.values()].concat(extra.filter(l=>estGratuit(l)||n0(l.Quantite_Scannee)||n0(l.Quantite_Abimee)));
-  const r={sess,lines,byCmd,extra,fait,cours,lit,lits,nErr:0,nVerTot:aVerif.length,nVer:aVerif.filter(l=>rxVer(l)).length,nManq:0,nExc:0,nAb:0,nEc:0,nAcc:0,nRel:0,reliquats:[],nReg:lines.filter(l=>rxRegs(l).length).length,uRecu:0,uAtt:0,ecarts:[]};
+  const r={key:g.key,sess,lines,byCmd,extra,fait,cours,lit,lits,nErr:0,nVerTot:aVerif.length,nVer:aVerif.filter(l=>rxVer(l)).length,nManq:0,nExc:0,nAb:0,nEc:0,nAcc:0,nRel:0,reliquats:[],nReg:lines.filter(l=>rxRegs(l).length).length,uRecu:0,uAtt:0,ecarts:[]};
   g.bcs.forEach(b=>b.arts.forEach(a=>{const l=byCmd.get(a.ID);if(!l)return;   // pas envoyé au magasin : reliquat
     const att=n0(l.Quantite_Attendue),rec=n0(l.Quantite_Scannee),ab=n0(l.Quantite_Abimee);
     r.uRecu+=rec;r.uAtt+=att;const m=Math.max(0,att-rec),e=Math.max(0,rec-att);
@@ -1776,7 +1776,8 @@ function rxLigneArt(x,a){
   const l=x.byCmd.get(a.ID);if(!l){const s0=artSuivi(a,W&&W.id);return {recu:null,hors:true,dejaLivre:s0.actif&&s0.reste<=0,fait:x.fait,cls:'hors'};}
   const recu=n0(l.Quantite_Scannee),ab=n0(l.Quantite_Abimee),ec=recu-n0(l.Quantite_Attendue);
   const L=l._lines||[l],acc=L.some(rxRegAccepte),regs=L.flatMap(rxRegs);
-  return {recu,ab,ec,acc,regs,err:ec<0?rxErreur(l):null,ver:rxVer(l),vid:L[0].ID,ph:!!l.Attachments,id:l.ID,obs:l.Observation||'',fait:x.fait,cls:x.fait?(acc?'ok':ab>0?'ab':ec<0?'rel':ec>0?'exc':'ok'):(recu>0?'cours':'')};
+  const err=ec<0?rxErreur(l):null,litKey=err&&!(W&&W.lecture)&&(x.ecartsLibres||[]).some(e=>e.erreur&&e.ligne===l)?x.key:'';
+  return {recu,ab,ec,acc,regs,err,litKey,ver:rxVer(l),vid:L[0].ID,ph:!!l.Attachments,id:l.ID,obs:l.Observation||'',fait:x.fait,cls:x.fait?(acc?'ok':ab>0?'ab':ec<0?'rel':ec>0?'exc':'ok'):(recu>0?'cours':'')};
 }
 function rxCells(r){
   if(r&&r.hors)return `<td colspan="5" class="muted" style="font-size:11.5px">${r.dejaLivre?'✓ déjà livré avant ce conteneur':'⏳ reliquat : pas dans ce conteneur'}</td>`;
@@ -1784,6 +1785,7 @@ function rxCells(r){
   const ecart=r.ec!==0||r.ab>0,nr=(r.regs||[]).length;
   let ecB=!r.fait?(r.recu?'<span class="art-b mute">en cours</span>':''):r.acc&&ecart?'<span class="art-b ok" title="Écart accepté sans litige">✓ accepté</span>':r.ec===0&&!r.ab?(nr?'<span class="art-b ok" title="Conforme après régularisation">✓ régularisé</span>':'<span class="art-b ok">✓</span>'):r.ec<0&&r.err?`<span class="art-b ko" title="Le fournisseur a envoyé un autre produit à la place : ${esc(r.err.recu||'produit non identifié')}. À réclamer (litige).">✗ mauvais produit ${fmtQ(Math.min(-r.ec,n0(r.err.q)||-r.ec))}</span>`:r.ec<0?`<span class="art-b warn" title="Pas reçu dans ce conteneur : reste attendu sur le BC (reliquat). S’il a été facturé, l’écart apparaît sur la ligne du haut (facture / valeur livrée).">⏳ reliquat ${fmtQ(-r.ec)}</span>`:r.ec>0?`<span class="art-b warn">+${fmtQ(r.ec)}</span>`:`<span class="art-b ko">abîmé ${fmtQ(r.ab)}</span>`;
   if(r.fait&&(ecart||nr)&&rxPeutReg())ecB+=` <button class="btn sm" data-rxreg="${r.id}" title="Régulariser : corriger l’attendu, le recompte, rattacher au BC ou accepter l’écart">✏️</button>`;
+  if(r.fait&&r.litKey)ecB+=`<div style="margin-top:4px"><button class="btn sm danger" data-litnew="${esc(r.litKey)}" title="Créer le litige pour ce mauvais produit (les photos du magasin sont reprises)">⚠️ Ouvrir le litige</button></div>`;
   return `<td class="r mono"><b>${fmtQ(r.recu)}</b></td><td class="r mono">${r.ab?`<b style="color:#b91c1c">${fmtQ(r.ab)}</b>`:''}</td><td style="white-space:nowrap">${ecB}</td><td>${r.ph?`<button class="btn sm" data-rxph="${r.id}" title="Voir les photos">📷</button>`:''}</td>${rxVerCell(r)}`;
 }
 // ── « Non prévu » qui est en fait un article du BC mis en reliquat à tort : rapprochement par désignation / réf. ──
@@ -2369,7 +2371,10 @@ function renderLit(){
 }
 async function litPhotos(){
   const box=$('litPh');if(!box||!LITW)return;const g=LITW.g;
-  const L=g&&g.rx&&g.rx.lines?g.rx.lines.filter(l=>l.Attachments&&(n0(l.Quantite_Abimee)>0||l.Observation||true)):[];
+  const L0=g&&g.rx&&g.rx.lines?g.rx.lines.filter(l=>l.Attachments):[];
+  // seulement les photos des articles cités dans ce litige (deux litiges sur un même BC ne partagent pas leurs photos)
+  const det=String(LITW.l.Detail||''),refs=l=>{const a=(DATA.lcmd||[]).find(x=>x.ID===n0(l.ID_Ligne_Cmd));return [l.Reference_Article,a&&a.Title,a&&a.Ref_2].filter(Boolean);};
+  const L1=L0.filter(l=>refs(l).some(r=>det.includes(r))),L=L1.length?L1:L0;
   if(!L.length){box.innerHTML='';return;}
   box.innerHTML='<div class="muted" style="font-size:12px">📷 Chargement des photos du magasin…</div>';
   const items=[];
