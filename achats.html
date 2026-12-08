@@ -564,7 +564,7 @@ fieldset.lockfs .btn{display:none}
 /* ═══ ÉCARTS ARC PAR ARTICLE ═══ */
 .arc-c{white-space:nowrap}
 .arc-b{display:inline-block;font-size:11px;font-weight:700;border-radius:999px;padding:1px 8px;margin:1px 0}
-.arc-b.ko{background:#fee2e2;color:#991b1b}.arc-b.warn{background:#fef3c7;color:#92400e}
+.arc-b.ko{background:#fee2e2;color:#991b1b}.arc-b.mute{background:#f1f5f9;color:#64748b;font-weight:600}.arc-b.warn{background:#fef3c7;color:#92400e}
 .arc-ok{color:#16a34a;font-weight:800}
 .arc-d{font-size:11px;font-family:var(--font-mono)}.arc-d.up{color:#b91c1c}.arc-d.down{color:#15803d}
 .art-l tr[data-arc="ko"] td,.cmd-det .ltable tr[data-arc="ko"] td{background:#fff1f2!important}
@@ -1522,18 +1522,23 @@ function arcLigne(l,c){
     if(e){etat=e.ecart;if(e.pa!=null)pa=e.pa;if(e.qa!=null)qa=e.qa;}else etat='ok';}
   const pc=pxConf(l);
   if(pc!=null&&/prix/.test(etat)&&pa!=null&&Math.abs(pa-pc)<0.005){etat=etat.replace(/prix\+?|\+?prix/,'')||'ok';}
-  const o={etat,pa,qa,pb:pc!=null?pc:pb};
+  // L'ARC annonçait moins, mais le fournisseur a livré toute la quantité du BC : l'écart n'a plus d'objet
+  let rattrape=null;
+  if(/qte/.test(etat)&&qa!=null&&qa<n0(l.Quantite)){const su=artSuivi(l);if(su.actif&&su.livre+su.resteAb+1e-6>=n0(l.Quantite)){rattrape={qa,livre:su.livre+su.resteAb};etat=etat.split(/[,+]/).filter(x=>x&&x!=='qte').join(',')||'ok';}}
+  const o={etat,pa,qa,pb:pc!=null?pc:pb,rattrape};
   if(/prix/.test(etat)&&pa!=null&&pb!=null){o.d=pa-pb;o.pct=pb?o.d/pb*100:null;o.impact=o.d*n0(qa!=null?qa:l.Quantite);}
   return o;
 }
 function arcCellHtml(a){
   if(!a)return '<td class="arc-c"></td>';
-  if(a.etat==='ok')return '<td class="arc-c"><span class="arc-ok" title="Conforme à l’ARC">✓</span></td>';
+  const rt=a.rattrape?`<span class="arc-b mute" title="L’ARC annonçait ${fmtQ(a.rattrape.qa)} ; le fournisseur a finalement livré la quantité du BC : plus rien à réclamer">ARC ${fmtQ(a.rattrape.qa)} · livré ${fmtQ(a.rattrape.livre)} ✓</span>`:'';
+  if(a.etat==='ok')return `<td class="arc-c">${rt||'<span class="arc-ok" title="Conforme à l’ARC">✓</span>'}</td>`;
   if(a.etat==='absent')return '<td class="arc-c"><span class="arc-b ko">absent de l’ARC</span></td>';
   const p=[];
   if(/prix/.test(a.etat))p.push(`<span class="arc-b ko" title="Prix confirmé par le fournisseur sur l’ARC">ARC ${a.pa!=null?arcPx(a.pa):'?'}</span>${a.d!=null?`<div class="arc-d ${a.d>0?'up':'down'}">${a.d>0?'+':''}${fmtN(a.d,2)} €${a.pct!=null?` · ${a.pct>0?'+':''}${fmtN(a.pct,1)} %`:''}${a.impact!=null?` <b>(${a.impact>0?'+':''}${fmtN(a.impact,2)} €)</b>`:''}</div>`:''}`);
   if(/qte/.test(a.etat))p.push(`<span class="arc-b warn">qté ARC ${a.qa!=null?fmtQ(a.qa):'?'}</span>`);
   if(a.etat==='mtt')p.push('<span class="arc-b warn">montant ARC différent</span>');
+  if(rt)p.push(rt);
   return `<td class="arc-c">${p.join('')}</td>`;
 }
 function arcResumeGroupe(lignes){
@@ -1667,16 +1672,19 @@ function rxIndexer(){RX.parCmd=new Map();RX.sessById=new Map(RX.sess.map(x=>[x.I
 // Reste = Qté BC − déjà livré avant le portail (reprise, Qte_Livree_Avant) − reçu bon via le portail (contrôles magasin validés) − en route (fiches magasin non validées)
 function artSuivi(l,exclArr){
   const q=n0(l.Quantite),av=l.Qte_Livree_Avant!=null&&l.Qte_Livree_Avant!==''?n0(l.Qte_Livree_Avant):null;
-  let recu=0,route=0,vu=false;
+  let recu=0,route=0,ab=0,vu=false;
   ((RX.parCmd&&RX.parCmd.get(l.ID))||[]).forEach(x=>{const ss=RX.sessById&&RX.sessById.get(n0(x.Session_ScanId));if(!ss||(exclArr&&ss.ID_Arrivage===exclArr))return;vu=true;
-    if(ss.Statut===RX_FAIT)recu+=Math.max(0,n0(x.Quantite_Scannee)-n0(x.Quantite_Abimee));else route+=n0(x.Quantite_Attendue);});
+    if(ss.Statut===RX_FAIT){recu+=Math.max(0,n0(x.Quantite_Scannee)-n0(x.Quantite_Abimee));ab+=n0(x.Quantite_Abimee);}else route+=n0(x.Quantite_Attendue);});
   const r3=v=>Math.round(v*1000)/1000;
-  return {q,avant:av||0,recu:r3(recu),route:r3(route),livre:r3((av||0)+recu),reste:Math.max(0,r3(q-(av||0)-recu-route)),actif:vu||av!=null};
+  const reste=Math.max(0,r3(q-(av||0)-recu-route)),resteAb=Math.min(reste,r3(ab));   // dans le reste : les pièces arrivées abîmées (litige), pas un reliquat
+  return {q,avant:av||0,recu:r3(recu),route:r3(route),livre:r3((av||0)+recu),reste,ab:r3(ab),resteAb,resteRel:r3(reste-resteAb),actif:vu||av!=null};
 }
 function cmdSuivi(c){
   const L=cmdLignes(c.ID).map(l=>({l,s:artSuivi(l)}));const pu=l=>artPU(l)||0;
   const actif=L.some(x=>x.s.actif);
-  return {actif,L,nReste:L.filter(x=>x.s.reste>0).length,montantReste:L.reduce((t,x)=>t+x.s.reste*pu(x.l),0),livre:L.reduce((t,x)=>t+x.s.livre,0),route:L.reduce((t,x)=>t+x.s.route,0)};
+  return {actif,L,nReste:L.filter(x=>x.s.resteRel>0).length,montantReste:L.reduce((t,x)=>t+x.s.resteRel*pu(x.l),0),
+    nAb:L.filter(x=>x.s.resteAb>0).length,piecesAb:L.reduce((t,x)=>t+x.s.resteAb,0),montantAb:L.reduce((t,x)=>t+x.s.resteAb*pu(x.l),0),
+    livre:L.reduce((t,x)=>t+x.s.livre,0),route:L.reduce((t,x)=>t+x.s.route,0)};
 }
 const estGratuit=l=>String(l&&l.N_Commande||'')==='GRATUIT';
 // ── Articles gratuits / non facturés (cadeaux, échantillons) saisis par Patricia avant le contrôle ──
@@ -1735,8 +1743,9 @@ function rxGroupe(g){
     if(m&&!e&&!ab){r.nRel++;r.reliquats.push({ref:a.Title||a.Ref_2||'',rp:a.Ref_2||'',des:a.Designation||'',bc:b.n,q:m,pu:artPU(a)});return;}
     if(m||e||ab){r.nEc++;r.ecarts.push({ref:a.Title||a.Ref_2||'',des:a.Designation||'',bc:b.n,att,rec,ab,pu:artPU(a),ligne:l});}
     if(m)r.nManq++;if(e)r.nExc++;if(ab)r.nAb++;}));
-  // Valeur livrée = (reçu + abîmé) × PU du BC, articles du BC seulement ; comparée à la facture (valeur SIFA) une fois le contrôle terminé
-  if(fait&&g.vm!=null){let v=0,ok=true;g.bcs.forEach(b=>b.arts.forEach(a=>{const l=byCmd.get(a.ID);if(!l)return;const q=n0(l.Quantite_Scannee)+n0(l.Quantite_Abimee);if(!q)return;const pu=artPU(a);if(pu==null){ok=false;return;}v+=q*pu;}));
+  // Valeur livrée = quantité reçue × PU du BC, articles du BC seulement ; comparée à la facture (valeur SIFA) une fois le contrôle terminé.
+  // Le reçu compte déjà les pièces abîmées (6 reçus dont 1 abîmé) : on ne les ajoute pas une deuxième fois.
+  if(fait&&g.vm!=null){let v=0,ok=true;g.bcs.forEach(b=>b.arts.forEach(a=>{const l=byCmd.get(a.ID);if(!l)return;const q=Math.max(n0(l.Quantite_Scannee),n0(l.Quantite_Abimee));if(!q)return;const pu=artPU(a);if(pu==null){ok=false;return;}v+=q*pu;}));
     if(ok&&g.manq&&!g.manq.length){r.vLivre=Math.round(v*100)/100;const d=Math.round((g.vm-v)*100)/100,t=artTol();r.dFac={d,pct:v?d/v*100:null,ok:Math.abs(d)<=t.eur||(v&&Math.abs(d)/v*100<=t.pct)};
       if(!r.dFac.ok&&d>0){r.nEc++;r.nManq++;r.ecarts.push({ref:'',des:`Facturé ${fmtN(d,2)} € de plus que la valeur livrée`,bc:g.l.N_Commande||'',att:0,rec:0,ab:0,pu:null,facture:true,d});}}}
   extra.forEach(l=>{const rec=n0(l.Quantite_Scannee),ab=n0(l.Quantite_Abimee);r.uRecu+=rec;
@@ -5038,10 +5047,11 @@ function cmdEtat(c){
   const SV=cmdSuivi(c);
   if(a&&(dk(a,'Date_Entrepot')||estHisto(a))){
     if(SV.actif&&SV.nReste>0&&!/^Sold/i.test(c.Statut||''))return {k:'reliquat',lbl:`⏳ Reliquat : ${SV.nReste} article${SV.nReste>1?'s':''} à recevoir`,cls:'st-prep',ouverte:true,a};
+    if(SV.actif&&SV.nAb>0&&!/^Sold/i.test(c.Statut||''))return {k:'reliquat',abime:true,lbl:`⚠ ${fmtQ(SV.piecesAb)} pièce${SV.piecesAb>1?'s':''} abîmée${SV.piecesAb>1?'s':''} · remplacement ou avoir`,cls:'st-prep',ouverte:true,a};
     if(SV.actif&&SV.nReste===0&&!/^Sold/i.test(c.Statut||''))return {k:'asolder',lbl:'Tout livré · à solder',cls:'st-valid',ouverte:true,a};
     return {k:'recue',lbl:dk(a,'Date_Entrepot')?`Reçue le ${fmtD(dk(a,'Date_Entrepot'))} (${a.Title})`:`Reçue (${a.Title})`,cls:'st-ok',ouverte:false,a};}
   if(a){const eta=dk(a,'ETA_Port');return {k:'route',lbl:`Expédiée · ${a.Title}${eta?' · ETA '+fmtD(eta):''}${SV.actif&&SV.nReste>0?' · reliquat à suivre':''}`,cls:'st-transit',ouverte:true,a};}
-  if(SV.actif&&SV.livre>0&&!/^Sold/i.test(c.Statut||''))return SV.nReste>0?{k:'reliquat',lbl:`⏳ Reliquat : ${SV.nReste} article${SV.nReste>1?'s':''} à recevoir`,cls:'st-prep',ouverte:true}:{k:'asolder',lbl:'Tout livré · à solder',cls:'st-valid',ouverte:true};
+  if(SV.actif&&SV.livre>0&&!/^Sold/i.test(c.Statut||''))return SV.nReste>0?{k:'reliquat',lbl:`⏳ Reliquat : ${SV.nReste} article${SV.nReste>1?'s':''} à recevoir`,cls:'st-prep',ouverte:true}:SV.nAb>0?{k:'reliquat',abime:true,lbl:`⚠ ${fmtQ(SV.piecesAb)} pièce${SV.piecesAb>1?'s':''} abîmée${SV.piecesAb>1?'s':''} · remplacement ou avoir`,cls:'st-prep',ouverte:true}:{k:'asolder',lbl:'Tout livré · à solder',cls:'st-valid',ouverte:true};
   if(/^Sold/i.test(c.Statut||''))return {k:'recue',lbl:'Soldée',cls:'st-ok',ouverte:false};
   if(dk(c,'Date_Dispo_Prevue')){const dd=dk(c,'Date_Dispo_Prevue');const ret=dd<t;return {k:'dispo',lbl:`Dispo annoncée le ${fmtD(dd)}`,cls:'st-prep',ouverte:true,alerte:ret?{lvl:'a',txt:`Dispo annoncée dépassée de ${daysBetween(dd,t)} j, pas encore dans un extrait`}:null};}
   if(cmdReliqImport(c)){const n=cmdLignes(c.ID).length;return {k:'reliquat',lbl:`⏳ Reliquat : ${n} article${n>1?'s':''} à recevoir`,cls:'st-prep',ouverte:true};}
@@ -5493,13 +5503,15 @@ function cmdDetailHtml(c,e){
       const bt=ed&&!so?`<button class="btn sm" data-cmdrep="${c.ID}">${rep?'✓ Terminer la reprise':'✏️ Reprise depuis Image'}</button>`:'';
       if(rep)return `<div class="rx-ban warn" style="margin-top:8px">✏️ <span><b>Reprise des livraisons passées</b> : dans Image, ouvre la commande ${esc(c.Title)} et recopie la colonne <b>« Qte cde »</b> (reste à livrer) dans la colonne Reste ci-dessous. Le portail en déduit ce qui a déjà été livré.</span><span class="rx-act">${bt}</span></div>`;
       if(!SV.actif)return `<div class="sv-ban">Suivi des livraisons : aucun historique pour ce BC.${ed&&!so?' Si des livraisons ont déjà eu lieu avant le portail, fais la reprise depuis Image.':''} <span class="rx-act">${bt}</span></div>`;
-      if(SV.nReste>0)return `<div class="rx-ban warn" style="margin-top:8px">📦 <b>Reliquat : ${SV.nReste} article${SV.nReste>1?'s':''} à recevoir</b> · ${fmtEur(SV.montantReste)}${SV.route?` · ${fmtQ(SV.route)} unité(s) en route`:''} <span class="rx-act">${bt}</span></div>`;
+      const abB=SV.nAb>0?`<div class="rx-ban warn" style="margin-top:8px;background:#fff1f2;border-color:#fecdd3">⚠ <b>${fmtQ(SV.piecesAb)} pièce${SV.piecesAb>1?'s':''} arrivée${SV.piecesAb>1?'s':''} abîmée${SV.piecesAb>1?'s':''}</b> (${SV.nAb} article${SV.nAb>1?'s':''}) · ${fmtEur(SV.montantAb)} : remplacement ou avoir à obtenir du fournisseur.</div>`:'';
+      if(SV.nReste>0)return `<div class="rx-ban warn" style="margin-top:8px">📦 <b>Reliquat : ${SV.nReste} article${SV.nReste>1?'s':''} à recevoir</b> · ${fmtEur(SV.montantReste)}${SV.route?` · ${fmtQ(SV.route)} unité(s) en route`:''} <span class="rx-act">${bt}</span></div>`+abB;
+      if(abB)return abB;
       return so?`<div class="rx-ban ok" style="margin-top:8px">✓ Commande soldée.</div>`:`<div class="rx-ban ok" style="margin-top:8px">✓ <b>Tout est livré</b> : plus rien à recevoir sur cette commande. <span class="rx-act">${ed?'<button class="btn sm green" data-cmdq="solde">✔ Solder la commande</button>':''}${bt}</span></div>`;})()}
     <div class="tblwrap" style="max-height:340px;margin-top:8px"><table class="ltable"><thead><tr><th>Réf. fournisseur</th><th>Réf. Réseaux Plus</th><th>Désignation</th><th class="r">Qté BC</th><th class="r" title="Déjà livré : reprise avant le portail + reçu bon aux contrôles magasin">Livré</th><th class="r" title="Attendu dans un conteneur pas encore contrôlé">En route</th><th class="r">${CMDV.reprise&&CMDV.reprise[c.ID]?'Reste (Image « Qte cde »)':'Reste'}</th><th>Unité</th><th class="r">Prix</th><th class="r">Rem.</th><th class="r">Montant HT</th><th>ARC</th></tr></thead><tbody>
       ${L.length?L.map(l=>{const ar=arcLigne(l,c);return `<tr${ar&&ar.etat!=='ok'?' data-arc="ko"':''}><td class="mono muted"${l.Ref_2&&l.Title===l.Ref_2?' title="Pas de réf. fournisseur sur le BC : Image y imprime la réf. Réseaux Plus"':''}>${l.Ref_2&&l.Title===l.Ref_2?'—':esc(l.Title)}</td><td class="mono"><b>${esc(l.Ref_2||'')}</b></td><td>${esc(l.Designation||'')}</td><td class="r">${fmtN(l.Quantite,2)}</td>${(()=>{const su=artSuivi(l);const rep=CMDV.reprise&&CMDV.reprise[c.ID];
         const pc=!su.route?artLigneCont(l,c):null;
         const rt=su.route?fmtQ(su.route):pc&&pc.q!=null?(pc.q>0?`<span title="Prévu dans ${esc(pc.a.Conteneur||pc.a.Title)} (saisi dans le dossier)">${fmtQ(pc.q)}</span>`:`<span class="st st-prep" style="font-size:10.5px" title="Mis à 0 dans « Attendu dans ce conteneur » du dossier ${esc(pc.a.Title)}">pas dans ${esc(pc.a.Conteneur||pc.a.Title)}</span>`):'';
-        return `<td class="r ${su.livre?'':'muted'}" title="${esc(artLivreTip(l))}">${su.actif?fmtQ(su.livre):'—'}</td><td class="r ${su.route||pc?'':'muted'}">${rt}</td>`+(rep?`<td class="r"><input class="sv-in" data-cmdreste="${l.ID}" inputmode="decimal" value="${fmtQ(su.actif?su.reste:n0(l.Quantite))}" title="Recopie la colonne « Qte cde » d’Image (reste à livrer)"></td>`:`<td class="r"><b class="${su.actif?(su.reste>0?'sv-r':'sv-0'):''}">${su.actif?fmtQ(su.reste):'—'}</b></td>`);})()}<td>${esc(l.Unite||'')}</td><td class="r">${l.Prix_Unitaire!=null?fmtN(l.Prix_Unitaire,2):'—'}</td><td class="r">${l.Remise?fmtN(l.Remise,1)+' %':''}</td><td class="r">${l.Montant_HT!=null?fmtEur(l.Montant_HT):'—'}</td>${arcCellHtml(ar)}</tr>`;}).join(''):'<tr><td colspan="12" class="muted">Aucun article enregistré.</td></tr>'}
+        return `<td class="r ${su.livre?'':'muted'}" title="${esc(artLivreTip(l))}">${su.actif?fmtQ(su.livre):'—'}</td><td class="r ${su.route||pc?'':'muted'}">${rt}</td>`+(rep?`<td class="r"><input class="sv-in" data-cmdreste="${l.ID}" inputmode="decimal" value="${fmtQ(su.actif?su.reste:n0(l.Quantite))}" title="Recopie la colonne « Qte cde » d’Image (reste à livrer)"></td>`:`<td class="r"><b class="${su.actif?(su.reste>0?'sv-r':'sv-0'):''}">${su.actif?fmtQ(su.reste):'—'}</b>${su.resteAb>0?`<div style="font-size:10.5px;color:#be123c">dont ${fmtQ(su.resteAb)} abîmé${su.resteAb>1?'s':''}</div>`:''}</td>`);})()}<td>${esc(l.Unite||'')}</td><td class="r">${l.Prix_Unitaire!=null?fmtN(l.Prix_Unitaire,2):'—'}</td><td class="r">${l.Remise?fmtN(l.Remise,1)+' %':''}</td><td class="r">${l.Montant_HT!=null?fmtEur(l.Montant_HT):'—'}</td>${arcCellHtml(ar)}</tr>`;}).join(''):'<tr><td colspan="12" class="muted">Aucun article enregistré.</td></tr>'}
     </tbody></table></div></div>`;
 }
 function peutModifierCmd(){return !(typeof lectureSeule==='function'&&lectureSeule());}
