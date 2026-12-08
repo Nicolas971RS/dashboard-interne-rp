@@ -4836,8 +4836,9 @@ function cmdAnalyse(pages){
       }
     }
   }
-  // Sans réf. fournisseur, Image imprime la réf. Réseaux Plus sur la 1re ligne et « . » sur la 2e : c'est la réf. Réseaux Plus
-  r.lignes.forEach(l=>{if(!l.ref2&&l.ref&&/^\d{3}[0-9A-Z]{3,4}$/i.test(l.ref.trim()))l.ref2=l.ref.trim();});
+  // Sans réf. fournisseur, Image imprime la réf. Réseaux Plus sur la 1re ligne et « . » sur la 2e.
+  // Mais une réf. fournisseur peut lui ressembler (400CR8) : on ne la prend pour une réf. Réseaux Plus que si on la connaît comme telle.
+  r.lignes.forEach(l=>{if(!l.ref2&&l.ref&&cmdRefRPConnue(l.ref))l.ref2=l.ref.trim();});
   r.lignes.forEach(l=>{
     // garde-fou : si quantité × prix ≠ montant mais colis × prix = montant, la quantité et le colis ont été inversés
     const ok=q=>l.mtt!=null&&l.prix!=null&&Math.abs(q*l.prix*(1-(l.rem||0)/100)-l.mtt)<=0.05;
@@ -5102,6 +5103,12 @@ function cmdDossiersVerrou(num){
   const ids=new Set((DATA.lig||[]).filter(l=>l.Type_Ligne!=='Frais'&&bccNums(l.N_Commande).map(String).includes(n)).map(l=>l.ID_Arrivage));
   return (DATA.arr||[]).filter(a=>ids.has(a.ID)&&STATUTS_VERROU.includes(a.Statut));
 }
+function cmdRefRPConnue(x){
+  const k=arcNorm(x);if(!k)return false;
+  if(/^\d{6}$/.test(k))return true;   // 6 chiffres : format des codes Réseaux Plus
+  if(RAV&&RAV.exp&&RAV.exp.arts&&RAV.exp.arts.some(a=>arcNorm(a.code)===k))return true;   // article de l'export Image
+  return (DATA.lcmd||[]).some(l=>arcNorm(l.Ref_2)===k&&arcNorm(l.Title)!==k);   // déjà vu comme réf. Réseaux Plus sur un autre BC
+}
 async function cmdEnregistrer(r,path,existante,opt){
   opt=opt||{};
   const fr=cmdFrsDe(r);
@@ -5124,10 +5131,15 @@ async function cmdEnregistrer(r,path,existante,opt){
   const anciennes=cmdLignes(id);const norm=x=>arcNorm(x||'');
   const reliq=!!(r.reliquat||opt.reliquat);
   const prises=new Set();let refModif=0;
-  const trouver=l=>{const k1=norm(l.ref),k2=norm(l.ref2);
-    return anciennes.find(o=>!prises.has(o.ID)&&k1&&k2&&norm(o.Title)===k1&&norm(o.Ref_2)===k2)
-      ||anciennes.find(o=>!prises.has(o.ID)&&k2&&norm(o.Ref_2)===k2)
-      ||anciennes.find(o=>!prises.has(o.ID)&&k1&&norm(o.Title)===k1&&k1!=='(SANSRÉF)');};
+  // à égalité, on garde la ligne « vraie » : avec une réf. Réseaux Plus distincte, des livraisons, puis la plus ancienne
+  const rang=o=>(o.Ref_2&&norm(o.Ref_2)!==norm(o.Title)?0:2)+(artSuivi(o).actif||n0(o.Qte_Livree_Avant)>0?0:1);
+  const libres=f=>anciennes.filter(o=>!prises.has(o.ID)&&f(o)).sort((a,b)=>rang(a)-rang(b)||a.ID-b.ID)[0];
+  const nDes=x=>String(x||'').toUpperCase().replace(/\s+/g,' ').trim();
+  const trouver=l=>{const k1=norm(l.ref),k2=norm(l.ref2),d=nDes(l.des);
+    return libres(o=>k1&&k2&&norm(o.Title)===k1&&norm(o.Ref_2)===k2)
+      ||libres(o=>k2&&norm(o.Ref_2)===k2)
+      ||libres(o=>k1&&k1!=='(SANSRÉF)'&&(norm(o.Title)===k1||norm(o.Ref_2)===k1))
+      ||libres(o=>d.length>=8&&nDes(o.Designation)===d);};   // réf. changée dans Image : même désignation = même ligne
   let k=0;
   for(const l of r.lignes){
     k++;const o=trouver(l);
@@ -5154,7 +5166,7 @@ async function cmdEnregistrer(r,path,existante,opt){
     if(!rxOk&&!reliq)continue;
     if(reliq){const av=Math.max(0,Math.round((n0(o.Quantite)-su.recu-su.route)*1000)/1000);   // plus rien à livrer : entièrement livrée
       if(n0(o.Qte_Livree_Avant)!==av){const b={Qte_Livree_Avant:av};await spPatch('Lignes_Commande_Frs',o.ID,clean('Lignes_Commande_Frs',b),o);Object.assign(o,b);}}
-    else if(!su.actif&&!(RX.parCmd&&RX.parCmd.has(o.ID))&&!o.Ecart_ARC&&!(pxNote(o)||{}).ajout)await spDelete('Lignes_Commande_Frs',o.ID,o);   // ligne retirée du BC, sans historique
+    else if(!su.actif&&!(n0(o.Qte_Livree_Avant)>0)&&!(RX.parCmd&&RX.parCmd.has(o.ID))&&(!o.Ecart_ARC||o.Ecart_ARC==='absent')&&!(pxNote(o)||{}).ajout)await spDelete('Lignes_Commande_Frs',o.ID,o);   // ligne retirée du BC (ou en double), sans historique
   }
   // en-tête : la date de commande et le total d'origine ne sont pas écrasés par une réimpression
   if(dk(existante,'Date_Commande'))delete body.Date_Commande;
