@@ -7318,7 +7318,7 @@ function renderReappro(){
   else h+=raBarreExport()+(RAV.exp?raVuePreparer():'');
   box.innerHTML=h;
   {const tb=document.querySelector('.topbar'),tabs=document.querySelector('.tabs');document.documentElement.style.setProperty('--ra-top',((tb&&tb.offsetHeight)||0)+((tabs&&tabs.offsetHeight)||0)+'px');}
-  if(RAV.vue==='valider'&&RAV.qr)raFiltrerRevue();
+  if(RAV.vue==='valider'&&(RAV.qr||RAV.qrPos))raFiltrerRevue();
 }
 function raBarreExport(){
   const ex=RAV.exp,F=RAV.fic||[];
@@ -7443,13 +7443,13 @@ function raLigneArt(r,ed,mode,g){
   const miniEd=mode!=='prep'&&raPeutValider();
   const miniV=RAV.miniEd.has(a.code.toUpperCase())?RAV.miniEd.get(a.code.toUpperCase()):'';
   const mini=miniEd?`<input class="ra-in sm" data-ramini="${esc(a.code)}" value="${esc(miniV)}" placeholder="${raN0(r.mini)}" inputmode="decimal" title="${r.miniValide?'Mini validé':'Mini proposé (1,5 mois)'} — saisis une valeur pour le valider ou le corriger">`:`${raN0(r.mini)}${r.miniValide?' <span class="ra-ok" title="Validé">✓</span>':''}`;
-  const qIn=ed?`<div class="ra-qw"><input class="ra-in ${q!==E.prop?'mod':''}" data-raq inputmode="decimal" value="${q||''}" placeholder="0"><button class="ra-x ${q>0?'':'re'}" data-raz tabindex="-1" ${q>0||E.prop>0?'':'style="visibility:hidden"'} title="${q>0?'Mettre à 0 (ne pas commander)':'Revenir à '+raN0(E.prop)}">${q>0?'✕':'↺'}</button></div>`:`<b>${raN0(q)}</b>`;
+  const qIn=ed?`<div class="ra-qw"><input class="ra-in ${q!==E.prop?'mod':''}" data-raq inputmode="decimal" value="${q||''}" placeholder="0"><button class="ra-x ${q>0?'':'re'}" data-raz tabindex="-1" ${q>0||E.prop>0?'':'style="visibility:hidden"'} title="${q>0?'Mettre à 0 (ne pas commander)':'Revenir à '+raN0(E.prop)}">${q>0?'✕':'↺'}</button></div><div data-racolw>${raColisMsg(q,a.col)}</div>`:`<b>${raN0(q)}</b>${raColisMsg(q,a.col)}`;
   const sp=raDistrib(0,parts).reduce((s,p)=>s+p.q,0),reste=q-sp;
   const dest=parts.length?`<span class="ra-sub" style="font-size:12px">stock : <b data-rareste style="color:${reste<0?'#c62828':'inherit'}">${raN0(reste)}</b></span>`:'<span class="muted">stock</span>';
   const pAdd=ed&&q>0?` <button class="btn sm ghost ra-pa" data-rapadd title="Réserver une partie de la quantité pour un client">＋ client</button>`:'';
   const qIdx=mode==='prep'?11:10;   // colonnes avant la quantité (la revue n'a ni « Type » ni colonne de préparation)
   const sub=parts.map((p,i)=>`<tr class="ra-part" ${id} data-rapi="${i}"><td colspan="${qIdx}" class="r ra-sub">↳ dont pour un client</td><td class="r">${ed?`<input class="ra-in" data-rapq inputmode="decimal" value="${esc(p.q)}" placeholder="qté">`:raN0(raNum(p.q))}</td><td></td><td>${ed?`<input class="ra-in cli" data-rapcli list="dlDaCli" value="${esc(p.cli)}" placeholder="nom du client">`:esc(p.cli)}</td><td class="r">${ed?`<button class="ra-x" data-rapx tabindex="-1" title="Retirer ce client">✕</button>`:''}</td>${mode==='prep'&&ed?'<td></td>':''}</tr>`).join('');
-  return `<tr ${id} data-rapu="${a.pu||0}" data-raprop="${E.prop||0}" class="${q>0?'ra-q':''}"><td class="mono"><b>${esc(a.code)}</b>${a.autre?`<div class="ra-sub">${esc(a.autre)}</div>`:''}</td>
+  return `<tr ${id} data-rapu="${a.pu||0}" data-raprop="${E.prop||0}" data-racol="${a.col||1}" class="${q>0?'ra-q':''}"><td class="mono"><b>${esc(a.code)}</b>${a.autre?`<div class="ra-sub">${esc(a.autre)}</div>`:''}</td>
     <td data-tip="${esc(raTipVentes(r))}">${esc(a.lib||(g&&g.des)||'')} ${raEtatBadge(r.etat)}${cli}</td>${mode==='prep'?`<td><span class="ra-ty ${r.typeAuto?'auto':''}" title="${r.typeAuto?'Classement automatique (libellé)':'Classement validé'}">${esc(r.type)}</span></td>`:''}
     <td class="r">${raN0(a.stock)}</td>${raCdeCellule(r)}${ralCellule(r)}<td class="r"><b style="color:${r.dispo<=0&&r.suivi?'#c62828':'inherit'}">${raN0(r.dispo)}</b>${enc}</td>
     <td class="r">${raN0(r.moyMois)}</td><td class="r">${mini}</td><td class="r">${r.couv==null?'—':fmtN(Math.max(0,r.couv),1)}</td><td class="r"${mode==='prep'&&r.qteCli>0?` data-tip="Dont ${raN0(r.qteCli)} pour le reste à livrer aux clients (colonne RAL clients). Le reste est le réapprovisionnement habituel du stock."`:''}>${raN0(E.prop)}${mode==='prep'&&r.qteCli>0?' <span class="ra-nc" style="font-size:11px">👤</span>':''}${a.col>1?`<div class="ra-sub">colis ${raN0(a.col)}</div>`:''}${mode!=='prep'&&g&&Math.abs((+g.total||0)-(+E.prop||0))>1e-6?`<div class="ra-sub" style="color:#2563eb;font-weight:600" title="Quantité modifiée à la préparation : c’est elle qui est reprise dans la décision">préparé : ${raN0(g.total)}</div>`:''}</td>
@@ -7589,14 +7589,21 @@ async function raEnvoyer(){
 
 // ── Vue À valider (Fabrice) / Renvoyées (Patricia) ──
 // Filtre de la revue : masque les lignes sans les redessiner (les quantités saisies restent)
+// Quantité qui n'est pas un multiple du colis d'achat : message sous la quantité (et rappel à la validation)
+const raHorsColis=(q,col)=>q>0&&col>1&&Math.abs(q/col-Math.round(q/col))>1e-6;
+function raColisMsg(q,col){
+  if(!raHorsColis(q,col))return '';const b=Math.floor(q/col)*col,h=Math.ceil(q/col)*col;
+  return `<div class="ra-sub" style="color:#b91c1c;font-weight:600;white-space:nowrap" title="Le fournisseur livre par colis de ${raN0(col)}">⚠ colis de ${raN0(col)} : ${b>0?raN0(b)+' ou ':''}${raN0(h)}</div>`;
+}
 function raFiltrerRevue(){
-  const q=nCore(RAV.qr||'');let n=0,t=0;
+  const q=nCore(RAV.qr||''),pos=!!RAV.qrPos;let n=0,t=0;
+  const qLigne=tr=>{const i=tr.querySelector('input[data-raq]');return i?(parseNum(i.value||'0')||0):(parseNum((tr.querySelector('td b[data-raqv]')||{}).textContent||'')||0);};
   document.querySelectorAll('#raBox .ra-grp').forEach(gr=>{const frsOk=!!q&&gr.dataset.ranom.includes(q);let vis=0;
     gr.querySelectorAll('tbody tr[data-ragrp]').forEach(tr=>{if(tr.classList.contains('ra-part'))return;t++;
-      const ok=!q||frsOk||nCore(tr.textContent+' '+[...tr.querySelectorAll('input')].map(i=>i.value).join(' ')).includes(q);
+      const ok=(!q||frsOk||nCore(tr.textContent+' '+[...tr.querySelectorAll('input')].map(i=>i.value).join(' ')).includes(q))&&(!pos||qLigne(tr)>0||tr.classList.contains('ra-q'));
       document.querySelectorAll(`#raBox tr[data-ragrp="${CSS.escape(tr.dataset.ragrp)}"]`).forEach(x=>x.style.display=ok?'':'none');if(ok){vis++;n++;}});
     gr.style.display=vis?'':'none';});
-  const c=$('raQRn');if(c)c.textContent=q?`${n} article${n>1?'s':''} sur ${t}${n?'':' — rien ne correspond'}`:'';
+  const c=$('raQRn');if(c)c.textContent=q||pos?`${n} article${n>1?'s':''} sur ${t}${n?'':' — rien ne correspond'}`:'';
 }
 function raVueValider(aval,renv){
   const D=[...aval,...renv];
@@ -7624,7 +7631,7 @@ function raVueRevue(d){
       ${path?` · export ${RAV.expP===path?'<i>en lecture…</i>':RAV.exp&&RAV.exp.path===path?'du '+fmtD(RAV.exp.date):`<span style="color:#c62828">illisible${RAV.expErr?' ('+esc(RAV.expErr.slice(0,80))+')':''}</span>`}`:' · <span style="color:#c62828">sans export</span>'}</div>
       ${d.Commentaire&&d.Statut!=='Refusée'?`<div class="pay-com">💬 ${esc(String(d.Commentaire).replace(/^\[Réappro\]\s*/,''))}</div>`:''}</div>
       <div style="display:flex;gap:6px">${raEstTest(d)&&peutImporter()?`<button class="btn sm ghost" style="color:#b91c1c" data-rasuptest="${d.ID}">🗑 Supprimer ce test</button>`:''}<button class="btn sm" id="raImpRevue" data-raimp="${d.ID}">🖨 Imprimer</button></div></div>`;
-  h+=`<div class="ra-tools" style="margin:8px 0"><input class="search" id="raQR" placeholder="🔍 Filtrer : réf., désignation, réf. fournisseur ou nom du fournisseur" value="${esc(RAV.qr||'')}" style="width:420px"><span class="muted" id="raQRn" style="font-size:12px"></span></div>`;
+  h+=`<div class="ra-tools" style="margin:8px 0"><input class="search" id="raQR" placeholder="🔍 Filtrer : réf., désignation, réf. fournisseur ou nom du fournisseur" value="${esc(RAV.qr||'')}" style="width:420px"><label style="display:inline-flex;align-items:center;gap:6px;margin-left:12px;font-size:13px;cursor:pointer"><input type="checkbox" id="raQRpos" ${RAV.qrPos?'checked':''}> Seulement les articles commandés</label><span class="muted" id="raQRn" style="font-size:12px;margin-left:10px"></span></div>`;
   h+=[...G.entries()].map(([f,X])=>{const fr=matchFrs(f);const v=X.reduce((s,x)=>s+val(x),0);
     return `<div class="ra-grp" data-ranom="${esc(nCore(f+' '+(fr?(fr.Title||'')+' '+(fr.Nom_Court||'')+' '+(fr.Code_Image||''):'')))}"><div class="ra-gh"><b>${esc(f)}</b> ${fr&&fr.Code_Image?`<span class="muted mono">${esc(fr.Code_Image)}</span>`:''} · ${X.length} article${X.length>1?'s':''} · ${raEur(v)}</div>
     <div class="ra-scroll"><table class="ra-t">${raEnteteArt(ed,'revue',raPrep(d))}<tbody>${X.map(g=>raLigneArt(ctx.get(g.code.toUpperCase())||vide(g.code),ed,'revue',g)).join('')}</tbody></table></div></div>`;}).join('');
@@ -7695,6 +7702,9 @@ function raOubliees(d){
 async function raValider(id){
   const d=(DATA.da||[]).find(x=>x.ID===id);if(!d)return;
   const com=String(($('raComF')||{}).value||'').trim();
+  const HC=[...document.querySelectorAll('#raBox tr[data-ragrp]:not(.ra-part)')].map(tr=>{const S=raSt(tr);return {tr,q:S.q(),col:+tr.dataset.racol||1};}).filter(x=>raHorsColis(x.q,x.col));
+  if(HC.length){const ok=await showConfirm('⚠️ Quantités hors colisage',`<b>${HC.length} article${HC.length>1?'s ne tombent':' ne tombe'} pas sur un colis complet</b> :<ul style="margin:6px 0 0 18px;padding:0">${HC.map(x=>`<li><b class="mono">${esc(x.tr.querySelector('td b').textContent)}</b> : ${raN0(x.q)} — colis de ${raN0(x.col)}</li>`).join('')}</ul><div style="margin-top:8px">Le fournisseur risque d’arrondir. Valider quand même ?</div>`,'Valider quand même');
+    if(!ok){HC[0].tr.scrollIntoView({behavior:'smooth',block:'center'});const i=HC[0].tr.querySelector('input[data-raq]');if(i)setTimeout(()=>i.focus(),350);return;}}
   const O=raOubliees(d);
   if(O.length){
     const lst=O.map(o=>`<tr><td style="padding:3px 8px 3px 0"><b class="mono">${esc(o.code)}</b></td><td style="padding:3px 8px">${esc(o.des)}</td><td style="padding:3px 8px;white-space:nowrap">${o.etat?raEtatBadge(o.etat):''}${o.prop>0?` proposé <b>${raN0(o.prop)}</b>`:''}${o.dispo!=null?` · dispo ${raN0(o.dispo)}`:''}</td></tr>`).join('');
@@ -8127,6 +8137,7 @@ document.addEventListener('click',e=>{
 document.addEventListener('change',e=>{
   const t=e.target;if(!t.closest||!t.closest('#raBox'))return;
   if(t.id==='raUp'){raDeposer(t.files&&t.files[0]);t.value='';return;}
+  if(t.id==='raQRpos'){RAV.qrPos=t.checked;raFiltrerRevue();return;}
   if(t.id==='raBibleFile'){const f=t.files&&t.files[0];if(f)raBibleImporter(f);return;}
   if(t.id==='raFic'){const f=(RAV.fic||[]).find(x=>x.path===t.value);if(f){RAV.prep.clear();RAV.bible=null;raOuvrirExport(f.path,f.nom,f.date);}return;}
   if(t.dataset.rasel!==undefined){t.checked?RAV.sel.add(t.dataset.rasel):RAV.sel.delete(t.dataset.rasel);raMajPied();return;}
@@ -8154,6 +8165,7 @@ document.addEventListener('change',e=>{
     const v=t.value.trim();st.q=v===''?0:parseNum(v);if(st.q===null||isNaN(st.q)||st.q<0){st.q=0;t.value='';}S.save();
     const q=st.q,prop=+tr.dataset.raprop||0;t.classList.toggle('mod',q!==prop);tr.classList.toggle('ra-q',q>0);if(q>0)tr.classList.remove('ra-oubli');
     const m=tr.querySelector('[data-ramt]');if(m)m.textContent=raEur(q*(+tr.dataset.rapu||0));
+    const cw=tr.querySelector('[data-racolw]');if(cw)cw.innerHTML=raColisMsg(q,+tr.dataset.racol||1);
     const bx=tr.querySelector('[data-raz]');if(bx){bx.textContent=q>0?'✕':'↺';bx.classList.toggle('re',!(q>0));bx.title=q>0?'Mettre à 0 (ne pas commander)':'Revenir à '+raN0(prop);bx.style.visibility=q>0||prop>0?'':'hidden';}
     raMajReste(tr);if(tr.dataset.rakey===undefined)raMajTotalRevue();return;}
   if(t.dataset.rafrs!==undefined){st.frs=t.value;S.save();}
