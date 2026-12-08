@@ -4983,6 +4983,22 @@ function arcAnalyse(pages,c){
   r.conforme=r.numTrouve&&!r.nbEcarts&&!r.nbAbsents&&(r.ecartTotal==null||Math.abs(r.ecartTotal)<0.05)&&!r.enPlus.some(x=>x.ma);
   return r;
 }
+// Plusieurs ARC pour un même BC : chaque ligne du BC prend l'ARC (le plus récent) qui la confirme ; le total additionne les ARC qui confirment au moins une ligne
+function arcFusion(R,c){
+  const n=R[0].r.lignes.length,lignes=[],sert=new Set();
+  for(let i=0;i<n;i++){const k=R.findIndex(x=>x.r.lignes[i]&&x.r.lignes[i].trouve);const j=k<0?0:k;if(k>=0)sert.add(k);
+    lignes.push({...R[j].r.lignes[i],arc:k>=0&&R.length>1?R[k].nom:''});}
+  R.forEach((x,k)=>x.utile=sert.has(k));
+  const U=R.filter(x=>x.utile),r={...R[0].r,lignes,multi:U.length};
+  r.numTrouve=R.some(x=>x.r.numTrouve);
+  r.totalHT=U.every(x=>x.r.totalHT!=null)?Math.round(U.reduce((t,x)=>t+x.r.totalHT,0)*100)/100:null;
+  const refsBC=new Set(lignes.filter(l=>l.trouve).map(l=>arcNorm(l.ref)));
+  r.enPlus=[];U.forEach(x=>x.r.enPlus.forEach(e=>{if(!refsBC.has(arcNorm(e.ref))&&!r.enPlus.some(y=>arcNorm(y.ref)===arcNorm(e.ref)))r.enPlus.push(e);}));
+  r.nbEcarts=lignes.filter(l=>l.ecarts.length).length;r.nbAbsents=lignes.filter(l=>!l.trouve).length;
+  r.ecartTotal=r.totalHT!=null&&r.totalBC!=null?Math.round((r.totalHT-r.totalBC)*100)/100:null;
+  r.conforme=r.numTrouve&&!r.nbEcarts&&!r.nbAbsents&&(r.ecartTotal==null||Math.abs(r.ecartTotal)<0.05)&&!r.enPlus.some(x=>x.ma);
+  return r;
+}
 async function cmdControleArc(c,buf){return arcAnalyse(await cmdRangees(buf),c);}
 const arcEur=v=>v==null?'—':fmtEur(v);
 const arcPx=v=>v==null?'—':fmtN(v,v%1&&String(v).split('.')[1]?.length>2?4:2);
@@ -5006,7 +5022,7 @@ function arcHtml(c,r){
     <div><span class="muted">ARC</span> <b>${esc(r.numArc||'?')}</b>${r.dateArc?' du '+fmtD(r.dateArc):''}</div>
     <div>${r.numTrouve?`✓ cite notre n° <b>${esc(c.Title)}</b>`:`<span style="color:var(--red)">⚠ notre n° ${esc(c.Title)} n’y figure pas : bon fichier ?</span>`}</div>
     <div><span class="muted">Livraison annoncée</span> <b>${r.dispo?fmtD(r.dispo):'non trouvée'}</b></div></div>`;
-  const lig=r.lignes.map(l=>`<tr ${l.ecarts.length||!l.trouve?'style="background:#fef2f2"':''}><td class="mono">${esc(l.ref)}${l.ref2?`<div class="muted" style="font-size:11px">${esc(l.ref2)}</div>`:''}${l.conv?`<div style="font-size:11px;color:#2563eb" title="Le fournisseur confirme au mètre : quantité et prix ramenés à la pièce pour la comparaison">ARC au mètre : ${fmtN(l.conv.qa)} m à ${fmtN(l.conv.pa,3)} €/m = ${fmtN(l.qa)} pièce${l.qa>1?'s':''} de ${fmtN(l.conv.f,2)} m</div>`:''}${l.tronque?`<div style="font-size:11px;color:#2563eb" title="Image limite la réf. fournisseur à ${IMAGE_REF_FRS_MAX} caractères : l’ARC porte la réf. complète">réf. coupée à ${IMAGE_REF_FRS_MAX} car. dans Image</div>`:''}</td><td style="font-size:12px">${esc(l.des)}</td>
+  const lig=r.lignes.map(l=>`<tr ${l.ecarts.length||!l.trouve?'style="background:#fef2f2"':''}><td class="mono">${esc(l.ref)}${l.ref2?`<div class="muted" style="font-size:11px">${esc(l.ref2)}</div>`:''}${l.arc?`<div class="muted" style="font-size:11px">confirmé par « ${esc(l.arc)} »</div>`:''}${l.conv?`<div style="font-size:11px;color:#2563eb" title="Le fournisseur confirme au mètre : quantité et prix ramenés à la pièce pour la comparaison">ARC au mètre : ${fmtN(l.conv.qa)} m à ${fmtN(l.conv.pa,3)} €/m = ${fmtN(l.qa)} pièce${l.qa>1?'s':''} de ${fmtN(l.conv.f,2)} m</div>`:''}${l.tronque?`<div style="font-size:11px;color:#2563eb" title="Image limite la réf. fournisseur à ${IMAGE_REF_FRS_MAX} caractères : l’ARC porte la réf. complète">réf. coupée à ${IMAGE_REF_FRS_MAX} car. dans Image</div>`:''}</td><td style="font-size:12px">${esc(l.des)}</td>
     ${l.trouve?`<td class="r">${fmtN(l.qb,2)}</td><td class="r" ${cl(l.ecarts.includes('qte'))}>${l.qa!=null?fmtN(l.qa,2):'?'}</td><td class="r">${arcPx(l.pb)}</td><td class="r" ${cl(l.ecarts.includes('prix'))}>${arcPx(l.pa)}</td><td class="r">${arcEur(l.mb)}</td><td class="r" ${cl(l.ecarts.length)}>${arcEur(l.ma)}</td>`
     :`<td class="r">${fmtN(l.qb,2)}</td><td colspan="5" style="color:var(--red)">absent de l’ARC (ou référence différente chez le fournisseur)</td>`}</tr>`).join('');
   const plus=r.enPlus.map(x=>`<tr style="background:#fffbeb"><td class="mono">${esc(x.ref)}</td><td style="font-size:12px">${esc(x.des)} <span class="tag">en plus sur l’ARC</span></td><td colspan="5"></td><td class="r">${arcEur(x.ma)}</td></tr>`).join('');
@@ -5332,12 +5348,15 @@ async function cmdRecontroler(id){
   const choisir=msg=>{toast(msg,'wa');const i=$('cmdCtlFile');if(i)i.click();};
   if(!att.length){choisir('Aucun ARC en PDF joint : choisis le PDF reçu par courriel');return;}
   try{
-    for(const f of att.slice().reverse()){          // la plus récente d'abord ; on saute les scans
+    // Un BC peut avoir plusieurs ARC (articles ajoutés après coup, ARC complémentaire) : on les lit tous, le plus récent d'abord, et on les combine
+    const R=[];
+    for(const f of att.slice().reverse()){          // on saute les scans
       const u=f.ServerRelativeUrl||'';
       const buf=/^(blob:|https?:)/.test(u)?await (await fetch(u)).arrayBuffer():await cmdPjGet(id,f.FileName);
-      const r=await cmdControleArc(c,buf);if(!r.texte)continue;
-      CMDV.arc[id]=r;await cmdMaj(id,cmdArcMaj(c,r),null);arcEnregistrerLignes(c,r);cmdArcAfficher(c,r,f.FileName);return;
+      const r=await cmdControleArc(c,buf);if(r.texte)R.push({r,nom:f.FileName});
     }
+    if(R.length){const r=R.length>1?arcFusion(R,c):R[0].r,noms=R.length>1?R.filter(x=>x.utile!==false).map(x=>x.nom).join(' + '):R[0].nom;
+      CMDV.arc[id]=r;await cmdMaj(id,cmdArcMaj(c,r),null);arcEnregistrerLignes(c,r);cmdArcAfficher(c,r,noms);return;}
     choisir('Les ARC / BPA joints sont des scans (signés ou imprimés) : choisis l’ARC d’origine reçu par courriel');
   }catch(e){toast('🔴 '+e.message,'ko');}
 }
