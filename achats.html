@@ -7174,6 +7174,8 @@ function raVentes(a,mc,P){
 // Type de commande par défaut (mots du libellé, même règle que l'Excel « Préparation Commande ») — corrigeable par article
 function raTypeAuto(lib){
   const s=' '+String(lib||'').toUpperCase()+' ';
+  // un accessoire « pour tube » (MANCHON TPC D63, COUDE PEHD…) n'est pas un tube : il passe avant la règle Tubes
+  if(/\b(MANCHONS?|MANCHETTES?|COUDES?|TES|TE|REDUCTIONS?|REDUC|BOUCHONS?|RACCORDS?|JONCTIONS?|COLLIERS?|BRIDES?|EMBOUTS?|CROIX|CAPUCHONS?|JOINTS?|BOUCHONS?|CULOTTES?|DERIVATIONS?|ADAPTATEURS?|CONNECTEURS?)\b/.test(s))return /\b(COMPTEUR|VANNE|VENTOUSE|FILTRE|REGARD|COFFRET)\b/.test(s)?'Spéciale':'Assemblage';
   if(/\b(TUBE|TUBES|GAINE|GAINES|TPC|PEHD|DRAIN)\b|PVC PRESSION/.test(s))return 'Tubes';
   if(/\b(COMPTEUR|COMPTEURS|VANNE|VANNES|VENTOUSE|STABILISATEUR|FILTRE|REGARD|COFFRET)\b/.test(s))return 'Spéciale';
   return 'Assemblage';
