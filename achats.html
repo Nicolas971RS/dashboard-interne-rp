@@ -1809,13 +1809,16 @@ function rxSim(e,a){
 function rxCiblesSess(sess,horsFiche){
   const G=artsGroupes().filter(g=>g.fkey===sess.Title||g.key===sess.Title);
   const sur=new Set(RX.lig.filter(x=>n0(x.Session_ScanId)===sess.ID).map(x=>n0(x.ID_Ligne_Cmd)).filter(Boolean));
-  return G.flatMap(g=>g.bcs.filter(b=>b.c).flatMap(b=>b.arts.map(a=>({a,bc:b.n,deja:sur.has(a.ID)})))).filter(c=>!horsFiche||!c.deja);
+  return G.flatMap(g=>g.bcs.filter(b=>b.c).flatMap(b=>b.arts.map(a=>({a,bc:b.n,deja:sur.has(a.ID),meme:g.key===sess.Title})))).filter(c=>!horsFiche||!c.deja);
 }
 function rxSuggestions(sess){
   const ex=RX.lig.filter(l=>n0(l.Session_ScanId)===sess.ID&&!n0(l.ID_Ligne_Cmd)&&!estGratuit(l)&&n0(l.Quantite_Scannee)>0&&!rxRegAccepte(l));
   if(!ex.length)return [];
   const C=rxCiblesSess(sess,true);const pris=new Set(),out=[];
-  ex.map(l=>{const sc=C.map(c=>({c,s:rxSim(l,c.a)})).filter(x=>x.s>=3).sort((p,q)=>q.s-p.s);return {l,sc};})
+  // même article sur plusieurs BC du fournisseur (ex. COURANT 8705 et 8638) : on départage par le BC de cette facture, puis par le reste à recevoir
+  const reste=a=>{try{return n0(artSuivi(a,W&&W.id).reste);}catch(e){return 0;}};
+  const bonus=(l,c)=>{const q=n0(l.Quantite_Scannee),r=reste(c.a);return (c.meme?0.5:0)+(r>0?0.25:0)+(q&&(r===q||n0(c.a.Quantite)===q)?0.2:0);};
+  ex.map(l=>{const sc=C.map(c=>{const b=rxSim(l,c.a);return {c,s:b>=3?b+bonus(l,c):0};}).filter(x=>x.s>=3).sort((p,q)=>q.s-p.s);return {l,sc};})
     .sort((p,q)=>((q.sc[0]||{}).s||0)-((p.sc[0]||{}).s||0))
     .forEach(({l,sc})=>{const L=sc.filter(x=>!pris.has(x.c.a.ID));if(!L.length)return;if(L[1]&&L[1].s===L[0].s)return;pris.add(L[0].c.a.ID);out.push({l,c:L[0].c});});
   return out;
