@@ -663,6 +663,7 @@ input.sv-in.mod{border-color:#16a34a;background:#f0fdf4}
 .ra-grp{margin:26px 0 0;border:2px solid #1e3a5f;border-radius:10px}.ra-grp>.ra-gh{margin:0;border-radius:8px 8px 0 0;background:#1e3a5f;color:#e2e8f0;border-left:8px solid #f59e0b;padding:9px 12px;font-size:13.5px}
 .ra-grp>.ra-gh b.ra-fn{color:#fde68a;font-size:16px;letter-spacing:.3px}.ra-grp>.ra-gh .muted{color:#94a3b8}.ra-grp>.ra-gh .ra-cpt{color:#bbf7d0;font-weight:600}
 .ra-t tr.ra-ajl td{background:#faf5ff}.ra-ajb{display:inline-block;margin-top:2px;font-size:11px;font-weight:600;color:#7c3aed;background:#f3e8ff;border-radius:10px;padding:1px 8px}
+.ra-sfl{font-weight:600;color:#1d4ed8;text-decoration:underline dotted;padding:1px 6px;border-radius:10px}.ra-sfl.on{background:#1d4ed8;color:#fff;text-decoration:none}
 .ra-auto{font-size:12px;color:#166534;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:6px;padding:3px 8px;display:inline-flex;gap:8px;align-items:center}
 .ra-rh{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:6px}
 .ra-aj{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px dashed var(--border)}
@@ -7385,8 +7386,8 @@ function renderReappro(){
   else h+=raBarreExport()+(RAV.exp?raVuePreparer():'');
   box.innerHTML=h;
   {const tb=document.querySelector('.topbar'),tabs=document.querySelector('.tabs');document.documentElement.style.setProperty('--ra-top',((tb&&tb.offsetHeight)||0)+((tabs&&tabs.offsetHeight)||0)+'px');}
-  if(RAV.vue==='valider'&&(RAV.qr||RAV.qrPos))raFiltrerRevue();
   raMajCompteurs();
+  if(RAV.vue==='valider'&&(RAV.qr||RAV.qrPos||RAV.qrSaisi))raFiltrerRevue();
 }
 function raBarreExport(){
   const ex=RAV.exp,F=RAV.fic||[];
@@ -7665,14 +7666,18 @@ function raColisMsg(q,col){
   return `<div class="ra-sub" style="color:#b91c1c;font-weight:600;white-space:nowrap" title="Le fournisseur livre par colis de ${raN0(col)}">⚠ colis de ${raN0(col)} : ${b>0?raN0(b)+' ou ':''}${raN0(h)}</div>`;
 }
 function raFiltrerRevue(){
-  const q=nCore(RAV.qr||''),pos=!!RAV.qrPos;let n=0,t=0;
+  const q=nCore(RAV.qr||''),pos=!!RAV.qrPos,sai=RAV.qrSaisi||'';let n=0,t=0;
+  const saisiOk=tr=>!sai||((RAV.dec.get(tr.dataset.ragrp)||{}).q!=null)===(sai==='oui');
   const qLigne=tr=>{const i=tr.querySelector('input[data-raq]');return i?(parseNum(i.value||'0')||0):(parseNum((tr.querySelector('td b[data-raqv]')||{}).textContent||'')||0);};
   document.querySelectorAll('#raBox .ra-grp').forEach(gr=>{const frsOk=!!q&&gr.dataset.ranom.includes(q);let vis=0;
     gr.querySelectorAll('tbody tr[data-ragrp]').forEach(tr=>{if(tr.classList.contains('ra-part'))return;t++;
-      const ok=(!q||frsOk||nCore(tr.textContent+' '+[...tr.querySelectorAll('input')].map(i=>i.value).join(' ')).includes(q))&&(!pos||qLigne(tr)>0||tr.classList.contains('ra-q'));
+      const ok=(!q||frsOk||nCore(tr.textContent+' '+[...tr.querySelectorAll('input')].map(i=>i.value).join(' ')).includes(q))&&(!pos||qLigne(tr)>0||tr.classList.contains('ra-q'))&&saisiOk(tr);
       document.querySelectorAll(`#raBox tr[data-ragrp="${CSS.escape(tr.dataset.ragrp)}"]`).forEach(x=>x.style.display=ok?'':'none');if(ok){vis++;n++;}});
+    // ajouts manuels : toujours « saisis »
+    gr.querySelectorAll('tbody tr[data-raaj]').forEach(tr=>{t++;const ok=(!q||frsOk||nCore(tr.textContent+' '+[...tr.querySelectorAll('input')].map(i=>i.value).join(' ')).includes(q))&&sai!=='non';tr.style.display=ok?'':'none';if(ok){vis++;n++;}});
     gr.style.display=vis?'':'none';});
-  const c=$('raQRn');if(c)c.textContent=q||pos?`${n} article${n>1?'s':''} sur ${t}${n?'':' — rien ne correspond'}`:'';
+  document.querySelectorAll('[data-rasaisi]').forEach(b=>b.classList.toggle('on',b.dataset.rasaisi===sai));
+  const c=$('raQRn');if(c)c.textContent=q||pos||sai?`${n} article${n>1?'s':''} sur ${t}${n?'':' — rien ne correspond'}`:'';
 }
 function raVueValider(aval,renv){
   const D=[...aval,...renv];
@@ -7802,7 +7807,8 @@ function raMajCompteurs(){
     const box=el.dataset.racpt==='g'?document.getElementById('raBox'):el.closest('.ra-grp,.ra-dt');if(!box)return;let n=0,sa=0,c=0;
     box.querySelectorAll('tr[data-ragrp]:not(.ra-part),tr[data-rakey]:not(.ra-part)').forEach(tr=>{if(!tr.querySelector('input[data-raq]'))return;n++;const S=raSt(tr);if(S.st.q!=null)sa++;if(S.q()>0)c++;});
     box.querySelectorAll('tr[data-raaj]').forEach(tr=>{const x=RAV.ajouts[+tr.dataset.raaj];if(!x)return;n++;sa++;if(parseNum(x.q)>0)c++;});
-    el.textContent=` · ${sa} saisi${sa>1?'s':''} sur ${n} · ${c} à commander`;});
+    if(el.dataset.racpt==='g'){const S=RAV.qrSaisi||'';el.innerHTML=` · <a href="#" role="button" class="ra-sfl ${S==='oui'?'on':''}" data-rasaisi="oui" title="Afficher seulement les articles déjà saisis (re-clic : tout afficher)">✓ ${sa} saisi${sa>1?'s':''}</a> sur ${n} · <a href="#" role="button" class="ra-sfl ${S==='non'?'on':''}" data-rasaisi="non" title="Afficher seulement les articles pas encore saisis (re-clic : tout afficher)">${n-sa} à saisir</a> · ${c} à commander`;}
+    else el.textContent=` · ${sa} saisi${sa>1?'s':''} sur ${n} · ${c} à commander`;});
 }
 // Articles laissés à 0 alors qu'ils devraient être commandés (quantité proposée, rupture ou sous le mini)
 function raOubliees(d){
@@ -8215,6 +8221,7 @@ document.addEventListener('click',e=>{
   if(!e.target.closest||!e.target.closest('#raBox'))return;const t=e.target;const c=s=>t.closest(s);let b;
   if((b=c('[data-ravue]'))){RAV.vue=b.dataset.ravue;renderReappro();return;}
   if((b=c('[data-ratype]'))){RAV.type=b.dataset.ratype;renderReappro();return;}
+  if((b=c('[data-rasaisi]'))){e.preventDefault();const v=b.dataset.rasaisi;RAV.qrSaisi=RAV.qrSaisi===v?'':v;raFiltrerRevue();window.scrollTo({top:Math.max(0,($('raBox').getBoundingClientRect().top+window.scrollY)-80)});return;}
   if((b=c('[data-raautox]'))){const k=b.dataset.raautox;showConfirm('Tout effacer',k==='prep'?'Effacer toutes les quantités saisies en préparation et les fournisseurs cochés ?':'Effacer toutes les décisions saisies sur cette commande ?','Tout effacer','danger').then(ok=>{if(!ok)return;
     if(k==='prep'){RAV.prep.clear();RAV.sel.clear();RAV.com='';RAV.autoPrep=null;}else{RAV.dec.clear();RAV.ajouts=[];RAV.miniEd.clear();RAV.autoRev=null;}raAutoSave();renderReappro();});return;}
   if((b=c('[data-rapre]'))){try{localStorage.setItem('ra_preremplir',b.checked?'1':'0');}catch(e){}renderReappro();return;}
