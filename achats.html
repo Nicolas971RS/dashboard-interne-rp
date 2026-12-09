@@ -7324,7 +7324,9 @@ function raLignes(saufId){
   });
   RAV.cache={k:ck,rows};return rows;
 }
-const raQte=r=>{const p=RAV.prep.get(r.a.key);return p&&p.q!=null?p.q:r.qte;};
+// Décision pré-remplie avec le proposé : coupé par défaut tant qu'on recopie la bible de Fabrice (case à cocher au-dessus du tableau, mémorisée sur ce poste)
+const raPreRemplir=()=>{try{return localStorage.getItem('ra_preremplir')==='1';}catch(e){return false;}};
+const raQte=r=>{const p=RAV.prep.get(r.a.key);return p&&p.q!=null?p.q:(raPreRemplir()?r.qte:0);};
 function raTipVentes(r){
   const m=r.a.mois.map((v,i)=>`${RA_MOIS[i]} ${fmtN(v,0)}${i===r.mc?' (en cours)':''}`).join(' · ');
   return `Ventes : ${m}. Moyenne sur les 11 mois complets : ${raN0(r.moyMois)}/mois${r.ecrete>0?` (pic écrêté de ${fmtN(r.ecrete,0)})`:''}. Disponible = stock ${raN0(r.a.stock)} + en commande ${raN0(r.a.cde)} − réservé ${raN0(r.a.res)}${r.ec&&r.ec.stock?` + demandes en cours ${raN0(r.ec.stock)}`:''}.${r.qteCli>0?` Proposé : dont ${raN0(r.qteCli)} pour le reste à livrer aux clients.`:''} Cible ${raN0(r.cible)} = ventes pendant délai + cycle ${raN0(r.besoin)} + stock de sécurité (mini) ${raN0(r.mini)}.`;
@@ -7452,13 +7454,14 @@ function raListeKpi(G,ed){
 function raDetailFrs(g){
   const ed=raPeutPreparer();
   // Rien à commander (ou recherche en cours) : on montre directement les articles suivis plutôt qu'un tableau vide
-  const nAcmd=g.R.filter(r=>raQte(r)>0||r.ralNc>0||(r.suivi&&['rupture','sousmini'].includes(r.etat))).length;
+  const nAcmd=g.R.filter(r=>raQte(r)>0||r.qte>0||r.ralNc>0||(r.suivi&&['rupture','sousmini'].includes(r.etat))).length;
   const auto=RAV.filtre==='acmd'&&(!nAcmd||RAV.q.trim());const F=auto?'suivis':RAV.filtre;
-  const R=g.R.filter(r=>F==='tous'?true:F==='suivis'?r.suivi||raQte(r)>0||r.ralNc>0:raQte(r)>0||r.ralNc>0||(r.suivi&&['rupture','sousmini'].includes(r.etat)))
-    .sort((a,b)=>(raQte(b)>0)-(raQte(a)>0)||['rupture','sousmini','acmd'].indexOf(a.etat)-['rupture','sousmini','acmd'].indexOf(b.etat)||a.a.code.localeCompare(b.a.code));
+  const R=g.R.filter(r=>F==='tous'?true:F==='suivis'?r.suivi||raQte(r)>0||r.ralNc>0:raQte(r)>0||r.qte>0||r.ralNc>0||(r.suivi&&['rupture','sousmini'].includes(r.etat)))
+    .sort((a,b)=>(raQte(b)>0)-(raQte(a)>0)||(b.qte>0)-(a.qte>0)||['rupture','sousmini','acmd'].indexOf(a.etat)-['rupture','sousmini','acmd'].indexOf(b.etat)||a.a.code.localeCompare(b.a.code));
   const lim=F==='tous'?400:R.length;
   return `<div class="ra-dt"><div class="filters" style="margin:0 0 8px">${[['acmd','À commander'],['suivis','Articles suivis'],['tous','Tout le fournisseur']].map(([k,l])=>`<button class="chip ${F===k?'on':''}" data-rafiltre="${k}">${l}</button>`).join('')}
-    <span class="muted" style="font-size:12px;align-self:center">Délai ${raDelai(g.f,g.typ)} j + cycle ${raFreq(g.f,g.typ)} j · ${R.length} article${R.length>1?'s':''}${auto?(nAcmd?' · recherche : tous les articles suivis qui correspondent':' · rien à commander : articles suivis affichés'):''}</span></div>
+    ${ed?`<label class="muted" style="font-size:12px;align-self:center;display:inline-flex;gap:4px;align-items:center;margin:0 6px" title="Coché : la colonne Décision reprend la quantité proposée. Décoché : elle reste vide, tu saisis (↺ reprend le proposé sur une ligne).">
+      <input type="checkbox" data-rapre ${raPreRemplir()?'checked':''}> Décision = proposé</label>`:''}<span class="muted" style="font-size:12px;align-self:center">Délai ${raDelai(g.f,g.typ)} j + cycle ${raFreq(g.f,g.typ)} j · ${R.length} article${R.length>1?'s':''}${auto?(nAcmd?' · recherche : tous les articles suivis qui correspondent':' · rien à commander : articles suivis affichés'):''}</span></div>
     ${R.length?`<div class="ra-scroll"><table class="ra-t">${raEnteteArt(ed,'prep')}<tbody>${R.slice(0,lim).map(r=>raLigneArt(r,ed,'prep')).join('')}</tbody></table></div>${R.some(r=>r.qteCli>0)?'<div class="muted" style="font-size:11.5px;padding:4px 12px">👤 = la quantité proposée inclut du reste à livrer à des clients (détail au survol de la quantité).</div>':''}${R.length>lim?`<div class="muted" style="margin-top:6px">… ${R.length-lim} autres : utilise la recherche.</div>`:''}`:'<div class="muted">Rien à commander chez ce fournisseur. Choisis « Articles suivis » pour tout voir.</div>'}</div>`;
 }
 // Prénom de qui a préparé la demande (Patricia, ou Nicolas quand il la remplace)
@@ -7502,7 +7505,7 @@ function raLigneArt(r,ed,mode,g){
   const miniEd=mode!=='prep'&&raPeutValider();
   const miniV=RAV.miniEd.has(a.code.toUpperCase())?RAV.miniEd.get(a.code.toUpperCase()):'';
   const mini=miniEd?`<input class="ra-in sm" data-ramini="${esc(a.code)}" value="${esc(miniV)}" placeholder="${raN0(r.mini)}" inputmode="decimal" title="${r.miniValide?'Mini validé':'Mini proposé (1,5 mois)'} — saisis une valeur pour le valider ou le corriger">`:`${raN0(r.mini)}${r.miniValide?' <span class="ra-ok" title="Validé">✓</span>':''}`;
-  const qIn=ed?`<div class="ra-qw"><input class="ra-in ${q!==E.prop?'mod':''}" data-raq inputmode="decimal" value="${q||''}" placeholder="0"><button class="ra-x ${q>0?'':'re'}" data-raz tabindex="-1" ${q>0||E.prop>0?'':'style="visibility:hidden"'} title="${q>0?'Mettre à 0 (ne pas commander)':'Revenir à '+raN0(E.prop)}">${q>0?'✕':'↺'}</button></div><div data-racolw>${raColisMsg(q,a.col)}</div>`:`<b>${raN0(q)}</b>${raColisMsg(q,a.col)}`;
+  const qIn=ed?`<div class="ra-qw"><input class="ra-in ${(mode!=='prep'||E.st.q!=null)&&q!==E.prop?'mod':''}" data-raq inputmode="decimal" value="${q||''}" placeholder="0"><button class="ra-x ${q>0?'':'re'}" data-raz tabindex="-1" ${q>0||E.prop>0?'':'style="visibility:hidden"'} title="${q>0?'Mettre à 0 (ne pas commander)':'Revenir à '+raN0(E.prop)}">${q>0?'✕':'↺'}</button></div><div data-racolw>${raColisMsg(q,a.col)}</div>`:`<b>${raN0(q)}</b>${raColisMsg(q,a.col)}`;
   const sp=raDistrib(0,parts).reduce((s,p)=>s+p.q,0),reste=q-sp;
   const dest=parts.length?`<span class="ra-sub" style="font-size:12px">stock : <b data-rareste style="color:${reste<0?'#c62828':'inherit'}">${raN0(reste)}</b></span>`:'<span class="muted">stock</span>';
   const pAdd=ed&&q>0?` <button class="btn sm ghost ra-pa" data-rapadd title="Réserver une partie de la quantité pour un client">＋ client</button>`:'';
@@ -8160,13 +8163,14 @@ document.addEventListener('click',e=>{
   if(!e.target.closest||!e.target.closest('#raBox'))return;const t=e.target;const c=s=>t.closest(s);let b;
   if((b=c('[data-ravue]'))){RAV.vue=b.dataset.ravue;renderReappro();return;}
   if((b=c('[data-ratype]'))){RAV.type=b.dataset.ratype;renderReappro();return;}
+  if((b=c('[data-rapre]'))){try{localStorage.setItem('ra_preremplir',b.checked?'1':'0');}catch(e){}renderReappro();return;}
   if((b=c('[data-rafiltre]'))){RAV.filtre=b.dataset.rafiltre;renderReappro();return;}
   if((b=c('[data-raartf]'))){RAV.artF=b.dataset.raartf;RAV.artLim=300;renderReappro();return;}
   if((b=c('[data-rarevue]'))){RAV.revue=+b.dataset.rarevue;raResetDecision();renderReappro();return;}
   if((b=c('[data-rafrsreg]'))){e.stopPropagation();raFrsReglages(b.dataset.rafrsreg);return;}
   if((b=c('[data-raexclure]'))){const code=b.dataset.raexclure;showConfirm('🚫 Exclure l’article',`Ne plus proposer <b>${esc(code)}</b>${(()=>{const r=raLignes().find(x=>x.a.code===code);return r&&r.a.lib?' — '+esc(r.a.lib):'';})()} à la commande ?<br><br>L’article disparaît de la réappro <b>pour toutes les prochaines commandes</b>, même s’il tombe en rupture.<br><span class="muted">Réversible : onglet « Articles & minimums », filtre « Exclus ».</span>`,'🚫 Exclure','danger').then(ok=>{if(ok)raArtMaj(code,{Exclu:'Oui'}).then(()=>{renderReappro();toast('✓ '+code+' exclu','ok');}).catch(er=>toast('🔴 '+er.message,'ko'));});return;}
   if((b=c('[data-raz],[data-rapadd],[data-rapx]'))){const tr=b.closest('tr[data-rakey],tr[data-ragrp]');if(!tr)return;const S=raSt(tr),st=S.st;
-    if(b.dataset.raz!==undefined){if(S.q()>0)st.q=0;else delete st.q;}
+    if(b.dataset.raz!==undefined){const prop=+tr.dataset.raprop||0;if(S.q()>0)st.q=0;else if(tr.dataset.rakey!==undefined&&!raPreRemplir()&&prop>0)st.q=prop;else delete st.q;}
     else if(b.dataset.rapadd!==undefined){st.parts=st.parts||S.parts0();const reste=S.q()-raDistrib(0,st.parts).reduce((s,p)=>s+p.q,0);st.parts.push({cli:'',q:reste>0?String(reste):''});}
     else{st.parts=st.parts||S.parts0();st.parts.splice(+tr.dataset.rapi,1);}
     S.save();renderReappro();
