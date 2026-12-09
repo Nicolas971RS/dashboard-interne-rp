@@ -7334,6 +7334,7 @@ function raLignes(saufId){
 }
 // Décision pré-remplie avec le proposé : coupé par défaut tant qu'on recopie la bible de Fabrice (case à cocher au-dessus du tableau, mémorisée sur ce poste)
 // Couleur de la case quantité : seulement si elle a été saisie (vert = même chiffre que le proposé, orange = chiffre différent) ; 0 / ✕ = pas de couleur
+const raTouche=st=>!!st&&(st.q!=null||st.frs!=null||st.parts!=null);
 const raQCls=(saisi,q,prop)=>!saisi||!(q>0)?'':q===prop?'saisi':'mod';
 const raPreRemplir=()=>{try{return localStorage.getItem('ra_preremplir')==='1';}catch(e){return false;}};
 const raQte=r=>{const p=RAV.prep.get(r.a.key);return p&&p.q!=null?p.q:(raPreRemplir()?r.qte:0);};
@@ -7670,7 +7671,7 @@ function raColisMsg(q,col){
 }
 function raFiltrerRevue(){
   const q=nCore(RAV.qr||''),pos=!!RAV.qrPos,sai=RAV.qrSaisi||'';let n=0,t=0;
-  const saisiOk=tr=>!sai||((RAV.dec.get(tr.dataset.ragrp)||{}).q!=null)===(sai==='oui');
+  const saisiOk=tr=>!sai||raTouche(RAV.dec.get(tr.dataset.ragrp))===(sai==='oui');
   const qLigne=tr=>{const i=tr.querySelector('input[data-raq]');return i?(parseNum(i.value||'0')||0):(parseNum((tr.querySelector('td b[data-raqv]')||{}).textContent||'')||0);};
   document.querySelectorAll('#raBox .ra-grp').forEach(gr=>{const frsOk=!!q&&gr.dataset.ranom.includes(q);let vis=0;
     gr.querySelectorAll('tbody tr[data-ragrp]').forEach(tr=>{if(tr.classList.contains('ra-part'))return;t++;
@@ -7709,6 +7710,8 @@ function raVueRevue(d){
       ${path?` · export ${RAV.expP===path?'<i>en lecture…</i>':RAV.exp&&RAV.exp.path===path?'du '+fmtD(RAV.exp.date):`<span style="color:#c62828">illisible${RAV.expErr?' ('+esc(RAV.expErr.slice(0,80))+')':''}</span>`}`:' · <span style="color:#c62828">sans export</span>'}</div>
       ${d.Commentaire&&d.Statut!=='Refusée'?`<div class="pay-com">💬 ${esc(String(d.Commentaire).replace(/^\[Réappro\]\s*/,''))}</div>`:''}</div>
       <div style="display:flex;gap:6px">${raEstTest(d)&&peutImporter()?`<button class="btn sm ghost" style="color:#b91c1c" data-rasuptest="${d.ID}">🗑 Supprimer ce test</button>`:''}<button class="btn sm" id="raImpRevue" data-raimp="${d.ID}">🖨 Imprimer</button></div></div>${ed?`<div style="margin-top:6px">${raAutoBandeau('rev')}</div>`:''}`;
+  const recap=mode==='decider'&&RAV.recap===d.ID;
+  if(recap)h+=raRecapHtml(d,GR,ctx)+'<div style="display:none">';
   h+=`<div class="ra-tools" style="margin:8px 0"><input class="search" id="raQR" placeholder="🔍 Filtrer : réf., désignation, réf. fournisseur ou nom du fournisseur" value="${esc(RAV.qr||'')}" style="width:420px"><label style="display:inline-flex;align-items:center;gap:6px;margin-left:12px;font-size:13px;cursor:pointer"><input type="checkbox" id="raQRpos" ${RAV.qrPos?'checked':''}> Seulement les articles commandés</label><span class="muted" id="raQRn" style="font-size:12px;margin-left:10px"></span></div>`;
   // articles ajoutés à la main : dans le bloc de leur fournisseur, à la suite, marqués « ajout manuel »
   const memeFrs=(a,b)=>{const fa=matchFrs(a),fb=matchFrs(b);return fa&&fb?fa.ID===fb.ID:nCore(a||'')===nCore(b||'');};
@@ -7728,10 +7731,39 @@ function raVueRevue(d){
     h+=`<div class="ra-aj">${opts}<b>＋ Ajouter un article</b><input id="raAjCode" list="dlRaArt" placeholder="réf. Réseaux Plus" class="mono" style="width:150px"><input id="raAjQ" placeholder="qté" inputmode="decimal" style="width:70px"><button class="btn sm" id="raAjOk">Ajouter</button>
       ${mode==='decider'?'<span class="muted" style="font-size:12px">✕ = ne pas commander. « ＋ client » = réserver une partie pour un client, le reste va au stock. Fournisseur changé = pour cette commande seulement. Mini saisi = validé pour la suite.</span>':''}</div>`;
   }
-  if(mode==='decider')h+=`<div class="ra-pied"><textarea id="raComF" rows="1" placeholder="Commentaire (vu par ${esc(raPrep(d))})" style="flex:1;min-width:220px"></textarea><button class="btn danger" id="raRenvoyer" data-raid="${d.ID}">↩ Renvoyer à ${esc(raPrep(d))}</button><button class="btn primary" id="raValider" data-raid="${d.ID}">✓ Valider la commande</button></div>`;
+  if(recap)h+='</div>';
+  if(mode==='decider'&&recap){const n=raRecapLignes(d,GR,ctx).filter(x=>x.q>0),t=n.reduce((s2,x)=>s2+x.mt,0);
+    h+=`<div class="ra-pied"><textarea id="raComF" rows="1" placeholder="Commentaire (vu par ${esc(raPrep(d))})" style="flex:1;min-width:220px">${esc(RAV.comF||'')}</textarea><button class="btn" id="raRecapRetour">← Revenir modifier</button><button class="btn primary" id="raRecapOk" data-raid="${d.ID}" ${n.length?'':'disabled'}>✓ Valider ces ${n.length} ligne${n.length>1?'s':''} · ${raEur(t)}</button></div>`;}
+  else if(mode==='decider')h+=`<div class="ra-pied"><textarea id="raComF" rows="1" placeholder="Commentaire (vu par ${esc(raPrep(d))})" style="flex:1;min-width:220px">${esc(RAV.comF||'')}</textarea><button class="btn danger" id="raRenvoyer" data-raid="${d.ID}">↩ Renvoyer à ${esc(raPrep(d))}</button><button class="btn primary" id="raValider" data-raid="${d.ID}" title="Affiche d’abord le récapitulatif : préparé / décidé, avant de valider">✓ Valider la commande…</button></div>`;
   else if(mode==='reprendre')h+=`<div class="ra-pied"><span class="muted">Corrige les quantités puis renvoie à Fabrice.</span><span style="flex:1"></span><button class="btn ghost" id="raAbandon" data-raid="${d.ID}" style="color:#b91c1c">🗑 Abandonner</button><button class="btn primary" id="raRenvoyerF" data-raid="${d.ID}">📨 Renvoyer à Fabrice</button></div>`;
   else h+=`<div class="muted" style="margin-top:10px">${d.Statut==='À valider'?'En attente de la décision de Fabrice.':'Renvoyée à '+esc(raPrep(d))+'.'}</div>`;
   return h+'</div></div>';
+}
+// ── Récapitulatif avant validation : seules les lignes saisies sont commandées ; les non saisies sont retirées
+function raRecapLignes(d,GR,ctx){
+  const pu=code=>{const r=ctx.get(String(code).toUpperCase());return r?r.a.pu||0:0;};
+  const out=GR.map(g=>{const st=RAV.dec.get(g.key);const t=raTouche(st);const q=t?(st.q!=null?st.q:g.total):0;const frs=t&&st.frs!=null?st.frs:g.frs;
+    const k=!t?'non':q<=0?'retire':q===g.total&&!(st.frs!=null&&st.frs!==g.frs)?'idem':'modif';
+    return {k,code:g.code,des:g.des,frs,frs0:g.frs,prep:g.total,q,mt:q*pu(g.code),key:g.key};});
+  RAV.ajouts.forEach(x=>{const q=parseNum(x.q)||0;if(!x.code)return;const r=ctx.get(x.code.toUpperCase());out.push({k:'ajout',code:x.code,des:r?r.a.lib:'',frs:x.frs||'',frs0:'',prep:0,q,mt:q*pu(x.code)});});
+  return out;
+}
+function raRecapHtml(d,GR,ctx){
+  const L=raRecapLignes(d,GR,ctx);const by=k=>L.filter(x=>x.k===k);
+  const cmd=L.filter(x=>x.q>0),tot=cmd.reduce((s,x)=>s+x.mt,0),tot0=GR.reduce((s,g)=>{const r=ctx.get(g.code.toUpperCase());return s+g.total*(r?r.a.pu||0:0);},0);
+  const lab={modif:['✏️ Modifiés','#b45309'],ajout:['＋ Ajoutés à la main','#7c3aed'],idem:['✓ Identiques à la préparation','#166534'],retire:['✕ Retirés (mis à 0)','#b91c1c'],non:['○ Non saisis : ne seront pas commandés','#64748b']};
+  const tab=(k,X)=>{const fr=[...new Set(X.map(x=>x.frs))];
+    return `<table class="ra-t" style="margin-bottom:4px"><thead><tr><th>Fournisseur</th><th>Réf.</th><th>Désignation</th><th class="r">Préparé</th><th class="r">Décidé</th><th class="r">Écart</th><th class="r">Montant</th></tr></thead><tbody>${X.sort((a,b)=>String(a.frs).localeCompare(String(b.frs))||String(a.code).localeCompare(String(b.code))).map(x=>{const e=x.q-x.prep;
+      return `<tr><td>${esc(x.frs)}${x.frs0&&x.frs0!==x.frs?` <span class="muted" style="font-size:11px">(au lieu de ${esc(x.frs0)})</span>`:''}</td><td class="mono"><b>${esc(x.code)}</b></td><td>${esc(x.des||'')}</td><td class="r">${k==='ajout'?'—':raN0(x.prep)}</td><td class="r"><b>${k==='non'?'—':raN0(x.q)}</b></td><td class="r" style="color:${e>0?'#1d4ed8':e<0?'#b91c1c':'#64748b'}">${k==='non'||!e?'':(e>0?'+':'')+raN0(e)}</td><td class="r">${x.q>0?raEur(x.mt):'—'}</td></tr>`;}).join('')}</tbody></table>`;};
+  const sec=(k,ouvert)=>{const X=by(k);if(!X.length)return '';const [t,c]=lab[k];
+    return `<details ${ouvert?'open':''} style="margin-top:10px"><summary style="cursor:pointer;font-weight:700;color:${c};font-size:14px">${t} (${X.length})</summary><div class="ra-scroll">${tab(k,X)}</div></details>`;};
+  return `<div class="card" style="border:2px solid #1e3a5f;margin:10px 0"><div class="card-b">
+    <h3 style="margin:0 0 4px">📋 Récapitulatif avant validation</h3>
+    <div style="font-size:13.5px"><b>${cmd.length}</b> ligne${cmd.length>1?'s':''} commandée${cmd.length>1?'s':''} pour <b>${raEur(tot)}</b> <span class="muted">(préparé : ${GR.length} lignes, ${raEur(tot0)})</span>
+      · ${by('modif').length} modifiée${by('modif').length>1?'s':''} · ${by('ajout').length} ajoutée${by('ajout').length>1?'s':''} · ${by('idem').length} identique${by('idem').length>1?'s':''} · ${by('retire').length+by('non').length} retirée${by('retire').length+by('non').length>1?'s':''}</div>
+    ${by('non').length?`<div class="rx-ban warn" style="margin-top:8px">${by('non').length} article${by('non').length>1?'s n’ont':' n’a'} pas été saisi${by('non').length>1?'s':''} : ${by('non').length>1?'ils ne seront pas commandés':'il ne sera pas commandé'}. Pour en garder un, reviens et tape sa quantité (ou ↺).</div>`:''}
+    ${sec('modif',true)}${sec('ajout',true)}${sec('idem',false)}${sec('retire',false)}${sec('non',false)}
+  </div></div>`;
 }
 // Applique les décisions (quantités, fournisseur, répartition client / stock, ajouts, minis) ; renvoie les lignes restantes
 async function raAppliquer(d){
@@ -7775,7 +7807,7 @@ function raSignalerOubliees(O){
   document.querySelectorAll('#raBox tr[data-ragrp]:not(.ra-part)').forEach(tr=>{const on=keys.has(tr.dataset.ragrp);tr.classList.toggle('ra-oubli',on);if(on&&!first)first=tr;});
   if(first){first.scrollIntoView({behavior:'smooth',block:'center'});const i=first.querySelector('input[data-raq]');if(i)setTimeout(()=>i.focus(),350);}
 }
-function raResetDecision(fini){RAV.dec.clear();RAV.ajouts=[];RAV.miniEd.clear();RAV._rest=null;RAV.autoRev=null;if(fini){clearTimeout(RAV.tAuto);try{localStorage.removeItem('ra_auto_rev_'+fini);}catch(e){}}}
+function raResetDecision(fini){RAV.recap=null;RAV.comF='';RAV.dec.clear();RAV.ajouts=[];RAV.miniEd.clear();RAV._rest=null;RAV.autoRev=null;if(fini){clearTimeout(RAV.tAuto);try{localStorage.removeItem('ra_auto_rev_'+fini);}catch(e){}}}
 // ── Sauvegarde automatique de la saisie (sur ce poste) : une coupure ou un F5 ne fait plus perdre les quantités tapées
 const raHeure=ts=>{const d=new Date(ts);return d.toLocaleDateString('fr-FR')===new Date().toLocaleDateString('fr-FR')?'aujourd’hui à '+d.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}):'le '+d.toLocaleDateString('fr-FR')+' à '+d.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});};
 function raAutoSave(){
@@ -7808,7 +7840,7 @@ function raAutoBandeau(kind){
 function raMajCompteurs(){
   document.querySelectorAll('[data-racpt]').forEach(el=>{
     const box=el.dataset.racpt==='g'?document.getElementById('raBox'):el.closest('.ra-grp,.ra-dt');if(!box)return;let n=0,sa=0,c=0;
-    box.querySelectorAll('tr[data-ragrp]:not(.ra-part),tr[data-rakey]:not(.ra-part)').forEach(tr=>{if(!tr.querySelector('input[data-raq]'))return;n++;const S=raSt(tr);if(S.st.q!=null)sa++;if(S.q()>0)c++;});
+    box.querySelectorAll('tr[data-ragrp]:not(.ra-part),tr[data-rakey]:not(.ra-part)').forEach(tr=>{if(!tr.querySelector('input[data-raq]'))return;n++;const S=raSt(tr);const tch=tr.dataset.ragrp!==undefined?raTouche(S.st):S.st.q!=null;if(tch)sa++;if((tch||tr.dataset.rakey!==undefined)&&S.q()>0)c++;});
     box.querySelectorAll('tr[data-raaj]').forEach(tr=>{const x=RAV.ajouts[+tr.dataset.raaj];if(!x)return;n++;sa++;if(parseNum(x.q)>0)c++;});
     if(el.dataset.racpt==='g'){const S=RAV.qrSaisi||'';el.innerHTML=` · <a href="#" role="button" class="ra-sfl ${S==='oui'?'on':''}" data-rasaisi="oui" title="Afficher seulement les articles déjà saisis (re-clic : tout afficher)">✓ ${sa} saisi${sa>1?'s':''}</a> sur ${n} · <a href="#" role="button" class="ra-sfl ${S==='non'?'on':''}" data-rasaisi="non" title="Afficher seulement les articles pas encore saisis (re-clic : tout afficher)">${n-sa} à saisir</a> · ${c} à commander`;}
     else el.textContent=` · ${sa} saisi${sa>1?'s':''} sur ${n} · ${c} à commander`;});
@@ -7822,14 +7854,16 @@ function raOubliees(d){
     if(g.prop>0||crit)O.push({key:g.key,code:g.code,des:(r&&r.a.lib)||g.des||'',prop:g.prop,etat:crit,dispo:r?r.dispo:null});});
   return O;
 }
-async function raValider(id){
+async function raValider(id,depuisRecap){
   const d=(DATA.da||[]).find(x=>x.ID===id);if(!d)return;
   const com=String(($('raComF')||{}).value||'').trim();
   const HC=[...document.querySelectorAll('#raBox tr[data-ragrp]:not(.ra-part)')].map(tr=>{const S=raSt(tr);return {tr,q:S.q(),col:+tr.dataset.racol||1};}).filter(x=>raHorsColis(x.q,x.col));
   if(HC.length){const ok=await showConfirm('⚠️ Quantités hors colisage',`<b>${HC.length} article${HC.length>1?'s ne tombent':' ne tombe'} pas sur un colis complet</b> :<ul style="margin:6px 0 0 18px;padding:0">${HC.map(x=>`<li><b class="mono">${esc(x.tr.querySelector('td b').textContent)}</b> : ${raN0(x.q)} — colis de ${raN0(x.col)}</li>`).join('')}</ul><div style="margin-top:8px">Le fournisseur risque d’arrondir. Valider quand même ?</div>`,'Valider quand même');
+    if(!ok&&depuisRecap){RAV.recap=null;renderReappro();toast('Corrige les quantités hors colis (en rouge sous la case), puis « Valider la commande… »','wa');return;}
     if(!ok){HC[0].tr.scrollIntoView({behavior:'smooth',block:'center'});const i=HC[0].tr.querySelector('input[data-raq]');if(i)setTimeout(()=>i.focus(),350);return;}}
-  const O=raOubliees(d);
-  if(O.length){
+  const O=depuisRecap?[]:raOubliees(d);
+  if(depuisRecap){}
+  else if(O.length){
     const lst=O.map(o=>`<tr><td style="padding:3px 8px 3px 0"><b class="mono">${esc(o.code)}</b></td><td style="padding:3px 8px">${esc(o.des)}</td><td style="padding:3px 8px;white-space:nowrap">${o.etat?raEtatBadge(o.etat):''}${o.prop>0?` proposé <b>${raN0(o.prop)}</b>`:''}${o.dispo!=null?` · dispo ${raN0(o.dispo)}`:''}</td></tr>`).join('');
     const ok=await showConfirm('⚠️ Articles non commandés',`<div class="warn-ribbon" style="border-radius:8px;margin-bottom:10px"><b>${O.length} article${O.length>1?'s sont':' est'} à 0</b> alors qu’il${O.length>1?'s devraient':' devrait'} être commandé${O.length>1?'s':''} (quantité proposée, rupture ou stock sous le mini).</div>
       <div style="max-height:260px;overflow:auto"><table style="border-collapse:collapse;font-size:13px">${lst}</table></div>
@@ -8263,7 +8297,11 @@ document.addEventListener('click',e=>{
   if((b=c('#raSelAucun'))){RAV.sel.clear();renderReappro();return;}
   if((b=c('[data-rasuptest]'))){raSupprimerTest(+b.dataset.rasuptest);return;}
   if((b=c('#raRelire'))){RAV.fic=null;RAV.exp=null;RAV.expErr='';RAV.expErrP='';renderReappro();return;}
-  if((b=c('#raValider'))){raValider(+b.dataset.raid);return;}
+  if((b=c('#raValider'))){RAV.comF=String(($('raComF')||{}).value||'');RAV.recap=+b.dataset.raid;renderReappro();window.scrollTo({top:Math.max(0,$('raBox').getBoundingClientRect().top+window.scrollY-80)});return;}
+  if((b=c('#raRecapRetour'))){RAV.comF=String(($('raComF')||{}).value||'');RAV.recap=null;renderReappro();return;}
+  if((b=c('#raRecapOk'))){const id=+b.dataset.raid,d=(DATA.da||[]).find(x=>x.ID===id);if(!d)return;
+    raGroupesRevue(d).forEach(g=>{if(!raTouche(RAV.dec.get(g.key)))RAV.dec.set(g.key,{q:0,auto0:true});});
+    raValider(id,true).finally(()=>{RAV.dec.forEach((st,k)=>{if(st&&st.auto0)RAV.dec.delete(k);});});return;}
   if((b=c('#raRenvoyer'))){raRenvoyer(+b.dataset.raid);return;}
   if((b=c('#raRenvoyerF'))){raRenvoyerFabrice(+b.dataset.raid);return;}
   if((b=c('#raAbandon'))){raAbandonner(+b.dataset.raid);return;}
@@ -8341,9 +8379,13 @@ document.addEventListener('input',e=>{
   const t=e.target;if(t.id==='raQ'){RAV.q=t.value;clearTimeout(RAV.tq);RAV.tq=setTimeout(()=>{renderReappro();const i=$('raQ');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length);}},350);}
   else if(t.id==='raArtQ'){RAV.artQ=t.value;RAV.artLim=300;clearTimeout(RAV.tq);RAV.tq=setTimeout(()=>{renderReappro();const i=$('raArtQ');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length);}},350);}
   else if(t.id==='raCom')RAV.com=t.value;
+  else if(t.id==='raComF')RAV.comF=t.value;
   else if(t.id==='raQR'){RAV.qr=t.value;raFiltrerRevue();}
   else if(t.dataset&&t.dataset.raq!==undefined){   // couleur dès la frappe (la quantité est enregistrée en quittant la case)
-    const tr=t.closest('tr');const q=parseNum(t.value.trim()||'0')||0;t.classList.remove('mod','saisi');const k=raQCls(true,q,+(tr&&tr.dataset.raprop)||0);if(k)t.classList.add(k);}
+    const tr=t.closest('tr');const q=parseNum(t.value.trim()||'0')||0;
+    // retaper le même chiffre ne déclenche pas « change » : on note la saisie dès la frappe
+    if(tr&&t.value.trim()!==''&&q>=0){const S=raSt(tr);S.st.q=q;S.save();}
+    t.classList.remove('mod','saisi');const k=raQCls(true,q,+(tr&&tr.dataset.raprop)||0);if(k)t.classList.add(k);}
 });
 ['click','change','input'].forEach(ev=>document.addEventListener(ev,()=>{const b=document.getElementById('raBox');if(b&&b.offsetParent)raAutoSaveLater();}));
 // Glisser-déposer l'export sur l'onglet
