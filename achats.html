@@ -7251,6 +7251,7 @@ async function raCharger(){
   if(STK.col===null)stkSonder().then(stkMajBloc).catch(()=>{});
   ralCharger().then(raRenderSiVisible).catch(()=>{});
 }
+async function raDossierImage(){const p=paramStr('RA_IMAGE_DOSSIER','');return p?cheminDossier(p):(await facDossierReel()).replace(/\/[^\/]+$/,'')+'/Commandes Image';}
 async function raDossier(){
   if(RAV.dos)return RAV.dos;const p=paramStr('REAPPRO_DOSSIER','');
   RAV.dos=p?cheminDossier(p):(await facDossierReel()).replace(/\/[^\/]+$/,'')+'/Reappro';return RAV.dos;
@@ -8091,15 +8092,24 @@ const raCatBloc=(g,bl)=>bl.cat||(raADeuxCats(g)?'Autres':raCat(g.L[0].Title,g.L[
 async function raEcrireXls(rows,nom,hors){
   if(!rows.length){toast(hors?`Aucune ligne pour le fichier : ${hors} article${hors>1?'s':''} à saisir à la main.`:'Aucune ligne à importer.','wa');return;}
   try{await loadScript(XLSX_CDN);}catch(e){toast('🔴 '+e.message,'ko');return;}
-  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,raFeuille(rows),'Import');XLSX.writeFile(wb,raNomFichier(nom));
-  toast(`✓ ${rows.length} article${rows.length>1?'s':''} · Image : « Import cmde/excel », 0 ligne d’entête à ignorer${hors?` · ⚠️ ${hors} article${hors>1?'s':''} à saisir à la main (voir la fiche imprimée)`:''}`,hors?'wa':'ok');
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,raFeuille(rows),'Import');const nomF=raNomFichier(nom);
+  // Rangé directement dans « Dossier partage › Commandes Image » (un fichier refait remplace l'ancien, qui part dans la corbeille SharePoint) ;
+  // si le dossier n'existe pas ou si l'envoi échoue : téléchargement comme avant
+  let ou='';
+  try{busyOn('Enregistrement dans « Commandes Image »…');const D=await raDossierImage();
+    if(!await spFolderOk(D))throw new Error('dossier « Dossier partage › Commandes Image » introuvable : crée-le une fois dans SharePoint');
+    if(await spFileExists(D+'/'+nomF))await spFileRecycle(D+'/'+nomF);
+    await spFileAdd(D,nomF,XLSX.write(wb,{bookType:'xlsx',type:'array'}));ou=`rangé dans Dossier partage › Commandes Image › ${nomF}`;busyOff();}
+  catch(e){busyOff();XLSX.writeFile(wb,nomF);toast(`Fichier téléchargé (pas rangé dans SharePoint : ${e.message})`,'wa');}
+  if(!ou)return;
+  toast(`✓ ${ou} · ${rows.length} article${rows.length>1?'s':''} · Image : « Import cmde/excel », 0 ligne d’entête à ignorer${hors?` · ⚠️ ${hors} article${hors>1?'s':''} à saisir à la main (voir la fiche imprimée)`:''}`,hors?'wa':'ok');
 }
 async function raExcel(did,k,typ){
   const d=(DATA.da||[]).find(x=>x.ID===did);if(!d)return;
   if(raNbAjust(d)){toast('Enregistre d’abord tes ajustements (ou annule-les) : le fichier reprend les quantités enregistrées.','wa');return;}
   const g=raGroupesPasser(d).find(x=>d.ID+'|'+x.k===k);if(!g)return;
   const L=typ?g.L.filter(l=>raCat(l.Title,l.Designation)===typ):g.L;
-  await raEcrireXls(raLignesXls(L,g),`Image ${(g.f&&g.f.Code_Image)||''} ${(g.f&&(g.f.Nom_Court||g.f.Title))||g.nom}${typ?' '+(typ==='Tubes'?'TUBES':'AUTRES'):''} ${d.Title}.xlsx`,L.filter(l=>raHorsFichier(l,g)).length);
+  await raEcrireXls(raLignesXls(L,g),`${d.Title} ${(g.f&&g.f.Code_Image)||''} ${(g.f&&(g.f.Nom_Court||g.f.Title))||g.nom}${typ?' '+(typ==='Tubes'?'TUBES':'AUTRES'):''}.xlsx`,L.filter(l=>raHorsFichier(l,g)).length);
 }
 // Un seul fichier par catégorie pour tous les fournisseurs : Image crée lui-même une commande par fournisseur
 async function raExcelTous(did,cat){
@@ -8107,7 +8117,7 @@ async function raExcelTous(did,cat){
   if(raNbAjust(d)){toast('Enregistre d’abord tes ajustements (ou annule-les).','wa');return;}
   const M=new Map();let hors=0;
   raGroupesPasser(d).forEach(g=>raBlocs(d,g).forEach(bl=>{if(cat&&raCatBloc(g,bl)!==cat)return;const L=bl.L.filter(l=>!l.N_Commande);hors+=L.filter(l=>raHorsFichier(l,g)).length;raLignesXls(L,g).forEach(([c,q])=>M.set(c,(M.get(c)||0)+q));}));
-  await raEcrireXls([...M.entries()],`Image ${cat?(cat==='Tubes'?'TUBES':'AUTRES')+' ':''}tous fournisseurs ${d.Title}.xlsx`,hors);
+  await raEcrireXls([...M.entries()],`${d.Title} ${cat?(cat==='Tubes'?'TUBES':'AUTRES')+' ':''}tous fournisseurs.xlsx`,hors);
 }
 function raImprimer(did){
   const d=(DATA.da||[]).find(x=>x.ID===did);if(!d)return;
