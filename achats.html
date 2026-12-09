@@ -650,7 +650,7 @@ input.sv-in.mod{border-color:#16a34a;background:#f0fdf4}
 .ra-ty{font-size:11.5px;color:#334155}.ra-ty.auto{color:#94a3b8;font-style:italic}
 .ra-in{width:70px;text-align:right;font-family:var(--font-mono);border:1px solid #cbd5e1;border-radius:6px;padding:3px 6px;font-size:12.5px}
 .ra-in.frs,.ra-in.cli{width:150px;text-align:left;font-family:var(--font-body)}
-.ra-in.sm{width:64px}.ra-in.mod{border-color:#f59e0b;background:#fffbeb}select.ra-in{width:auto;text-align:left;font-family:var(--font-body)}
+.ra-in.sm{width:64px}.ra-in.mod{border-color:#f59e0b;background:#fffbeb}.ra-in.saisi{border-color:#16a34a;background:#f0fdf4;font-weight:600}select.ra-in{width:auto;text-align:left;font-family:var(--font-body)}
 .ra-ok{color:#2e7d32;font-weight:700}
 .ra-saisi{display:inline-flex;gap:4px;align-items:center;padding-left:8px;border-left:1px solid #cbd5e1}
 .ra-sbh{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0 4px;padding:5px 10px;border-left:4px solid #94a3b8;background:#f8fafc;font-size:12.5px;font-weight:600}
@@ -7325,6 +7325,8 @@ function raLignes(saufId){
   RAV.cache={k:ck,rows};return rows;
 }
 // Décision pré-remplie avec le proposé : coupé par défaut tant qu'on recopie la bible de Fabrice (case à cocher au-dessus du tableau, mémorisée sur ce poste)
+// Couleur de la case quantité : seulement si elle a été saisie (vert = même chiffre que le proposé, orange = chiffre différent) ; 0 / ✕ = pas de couleur
+const raQCls=(saisi,q,prop)=>!saisi||!(q>0)?'':q===prop?'saisi':'mod';
 const raPreRemplir=()=>{try{return localStorage.getItem('ra_preremplir')==='1';}catch(e){return false;}};
 const raQte=r=>{const p=RAV.prep.get(r.a.key);return p&&p.q!=null?p.q:(raPreRemplir()?r.qte:0);};
 function raTipVentes(r){
@@ -7505,7 +7507,7 @@ function raLigneArt(r,ed,mode,g){
   const miniEd=mode!=='prep'&&raPeutValider();
   const miniV=RAV.miniEd.has(a.code.toUpperCase())?RAV.miniEd.get(a.code.toUpperCase()):'';
   const mini=miniEd?`<input class="ra-in sm" data-ramini="${esc(a.code)}" value="${esc(miniV)}" placeholder="${raN0(r.mini)}" inputmode="decimal" title="${r.miniValide?'Mini validé':'Mini proposé (1,5 mois)'} — saisis une valeur pour le valider ou le corriger">`:`${raN0(r.mini)}${r.miniValide?' <span class="ra-ok" title="Validé">✓</span>':''}`;
-  const qIn=ed?`<div class="ra-qw"><input class="ra-in ${(mode!=='prep'||E.st.q!=null)&&q!==E.prop?'mod':''}" data-raq inputmode="decimal" value="${q||''}" placeholder="0"><button class="ra-x ${q>0?'':'re'}" data-raz tabindex="-1" ${q>0||E.prop>0?'':'style="visibility:hidden"'} title="${q>0?'Mettre à 0 (ne pas commander)':'Revenir à '+raN0(E.prop)}">${q>0?'✕':'↺'}</button></div><div data-racolw>${raColisMsg(q,a.col)}</div>`:`<b>${raN0(q)}</b>${raColisMsg(q,a.col)}`;
+  const qIn=ed?`<div class="ra-qw"><input class="ra-in ${raQCls(E.st.q!=null,q,E.prop)}" data-raq inputmode="decimal" value="${q||''}" placeholder="0"><button class="ra-x ${q>0?'':'re'}" data-raz tabindex="-1" ${q>0||E.prop>0?'':'style="visibility:hidden"'} title="${q>0?'Mettre à 0 (ne pas commander)':'Revenir à '+raN0(E.prop)}">${q>0?'✕':'↺'}</button></div><div data-racolw>${raColisMsg(q,a.col)}</div>`:`<b>${raN0(q)}</b>${raColisMsg(q,a.col)}`;
   const sp=raDistrib(0,parts).reduce((s,p)=>s+p.q,0),reste=q-sp;
   const dest=parts.length?`<span class="ra-sub" style="font-size:12px">stock : <b data-rareste style="color:${reste<0?'#c62828':'inherit'}">${raN0(reste)}</b></span>`:'<span class="muted">stock</span>';
   const pAdd=ed&&q>0?` <button class="btn sm ghost ra-pa" data-rapadd title="Réserver une partie de la quantité pour un client">＋ client</button>`:'';
@@ -8250,7 +8252,7 @@ document.addEventListener('change',e=>{
   }
   if(t.dataset.raq!==undefined){   // mise à jour sur place : la saisie au clavier (Tab → ligne suivante) n'est pas interrompue
     const v=t.value.trim();st.q=v===''?0:parseNum(v);if(st.q===null||isNaN(st.q)||st.q<0){st.q=0;t.value='';}S.save();
-    const q=st.q,prop=+tr.dataset.raprop||0;t.classList.toggle('mod',q!==prop);tr.classList.toggle('ra-q',q>0);if(q>0)tr.classList.remove('ra-oubli');
+    const q=st.q,prop=+tr.dataset.raprop||0;t.classList.remove('mod','saisi');const k=raQCls(true,q,prop);if(k)t.classList.add(k);tr.classList.toggle('ra-q',q>0);if(q>0)tr.classList.remove('ra-oubli');
     const m=tr.querySelector('[data-ramt]');if(m)m.textContent=raEur(q*(+tr.dataset.rapu||0));
     const cw=tr.querySelector('[data-racolw]');if(cw)cw.innerHTML=raColisMsg(q,+tr.dataset.racol||1);
     const bx=tr.querySelector('[data-raz]');if(bx){bx.textContent=q>0?'✕':'↺';bx.classList.toggle('re',!(q>0));bx.title=q>0?'Mettre à 0 (ne pas commander)':'Revenir à '+raN0(prop);bx.style.visibility=q>0||prop>0?'':'hidden';}
@@ -8278,6 +8280,8 @@ document.addEventListener('input',e=>{
   else if(t.id==='raArtQ'){RAV.artQ=t.value;RAV.artLim=300;clearTimeout(RAV.tq);RAV.tq=setTimeout(()=>{renderReappro();const i=$('raArtQ');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length);}},350);}
   else if(t.id==='raCom')RAV.com=t.value;
   else if(t.id==='raQR'){RAV.qr=t.value;raFiltrerRevue();}
+  else if(t.dataset&&t.dataset.raq!==undefined){   // couleur dès la frappe (la quantité est enregistrée en quittant la case)
+    const tr=t.closest('tr');const q=parseNum(t.value.trim()||'0')||0;t.classList.remove('mod','saisi');const k=raQCls(true,q,+(tr&&tr.dataset.raprop)||0);if(k)t.classList.add(k);}
 });
 // Glisser-déposer l'export sur l'onglet
 document.addEventListener('dragover',e=>{if(CUR_TAB==='reappro'&&raPeutPreparer()&&e.target.closest&&e.target.closest('#sec-reappro'))e.preventDefault();});
