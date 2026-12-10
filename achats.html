@@ -7979,7 +7979,7 @@ function raVuePasser(D){
           <table class="ra-t"><thead><tr><th>Réf.</th><th>Désignation</th><th>Type</th><th class="r" data-tip="Colisage d’achat : celui d’Image, ou celui mémorisé dans le portail">Colis</th><th class="r">Qté</th><th>Client</th><th>BC Image</th></tr></thead><tbody>
           ${bl.L.map(l=>raLignePasser(d,l,ed,g)).join('')}
           ${aj.map(x=>{const a=raArtExport(x.code);return `<tr class="ra-q"><td class="mono"><b>${esc(x.code)}</b> <span class="ra-e" style="color:#1565c0;background:#e8f2fd">ajout</span></td><td>${esc(a?a.lib:'')}</td><td>${esc(raTypeArticle(x.code,a?a.lib:''))}</td><td class="r">${raN0(raColis(x.code))}</td><td class="r"><b>${raN0(raNum(x.q))}</b></td><td></td><td><button class="ra-x" data-raaddx="${d.ID}|${x.i}" title="Retirer cet ajout">✕</button></td></tr>`;}).join('')}
-          ${ed&&dernier?`<tr class="ra-addrow"><td colspan="7"><span class="ra-sub">＋ Ajouter chez ${esc(g.nom)}${g.L.some(l=>!l.N_Commande)?'':` sur le BC Image ${esc([...new Set(g.L.map(l=>l.N_Commande))].join(' / '))} <b style="color:#b45309">(déjà saisi : ajoute-le aussi dans Image)</b>`} :</span> <input class="ra-in mono" data-raaddcode list="dlRaArtP" placeholder="réf." style="width:110px;text-align:left"> <input class="ra-in sm" data-raaddq placeholder="qté" inputmode="decimal"> <button class="btn sm" data-raadd="${d.ID}" data-ragk="${esc(g.k)}">Ajouter</button>${split?' <span class="ra-sub">(rangé automatiquement dans Tubes ou Autres)</span>':''}</td></tr>`:''}
+          ${ed&&dernier?`<tr class="ra-addrow"><td colspan="7"><span class="ra-sub">＋ Ajouter chez ${esc(g.nom)}${g.L.some(l=>!l.N_Commande)?'':` sur le BC Image ${esc([...new Set(g.L.map(l=>l.N_Commande))].join(' / '))} <b style="color:#b45309">(déjà saisi : ajoute-le aussi dans Image)</b>`} :</span> <input class="ra-in mono" data-raaddcode list="dlRaArtP" placeholder="réf." style="width:110px;text-align:left"> <input class="ra-in sm" data-raaddq placeholder="qté" inputmode="decimal"> <button class="btn sm" data-raadd="${d.ID}" data-ragk="${esc(g.k)}">Ajouter</button> <span data-raaddlib style="font-size:12.5px"></span>${split?' <span class="ra-sub">(rangé automatiquement dans Tubes ou Autres)</span>':''}</td></tr>`:''}
           </tbody></table>`;}).join('')}</div>`;}).join('')}
       ${ed&&nAdj?`<div class="ra-pied"><span><b>${nAdj}</b> ajustement${nAdj>1?'s':''} non enregistré${nAdj>1?'s':''}</span><span style="flex:1"></span><button class="btn ghost" data-raadjannul="${d.ID}">Annuler</button><button class="btn primary" data-raadjsave="${d.ID}">💾 Enregistrer les ajustements</button></div>`:''}
     </div></div>`;}).join('');
@@ -8051,7 +8051,7 @@ function raFiltrerPasser(){
     const ok=frsOk||vis>0;gr.style.display=ok?'':'none';if(ok)nf++;});
   const c=$('raQPn');if(c)c.textContent=q?`${nf} fournisseur${nf>1?'s':''} sur ${tf}`:'';
 }
-function raNbAjust(d){const L=daLignes(d.ID);return L.filter(l=>RAV.adj.has(l.ID)&&RAV.adj.get(l.ID)!==+l.Quantite).length+L.filter(l=>RAV.adjFrs.has(l.ID)).length+(RAV.adjAdd.get(d.ID)||[]).length+[...RAV.colEd.keys()].filter(k=>L.some(l=>String(l.Title).toUpperCase()===k)).length;}
+function raNbAjust(d){const L=daLignes(d.ID);return L.filter(l=>RAV.adj.has(l.ID)&&RAV.adj.get(l.ID)!==+l.Quantite).length+L.filter(l=>RAV.adjFrs.get(l.ID)).length+(RAV.adjAdd.get(d.ID)||[]).length+[...RAV.colEd.keys()].filter(k=>L.some(l=>String(l.Title).toUpperCase()===k)).length;}
 function raLignePasser(d,l,ed,g){
   const lock=!!l.N_Commande,v=+l.Quantite||0,q=RAV.adj.has(l.ID)?RAV.adj.get(l.ID):v,col=raColis(l.Title),k=String(l.Title).toUpperCase();
   const ar=RAV.artIdx.get(k),a=raArtExport(l.Title);
@@ -8066,6 +8066,7 @@ function raLignePasser(d,l,ed,g){
 async function raAjusterEnregistrer(did){
   const d=(DATA.da||[]).find(x=>x.ID===did);if(!d)return;
   const L=daLignes(did),chg=L.filter(l=>!l.N_Commande&&RAV.adj.has(l.ID)&&RAV.adj.get(l.ID)!==+l.Quantite),add=(RAV.adjAdd.get(did)||[]).filter(x=>raNum(x.q)>0);
+  L.forEach(l=>{if(RAV.adjFrs.has(l.ID)&&!RAV.adjFrs.get(l.ID))RAV.adjFrs.delete(l.ID);});
   const fch=L.filter(l=>!l.N_Commande&&RAV.adjFrs.has(l.ID)&&!(RAV.adj.has(l.ID)&&!(RAV.adj.get(l.ID)>0)));
   for(const l of fch){const f=matchFrs(RAV.adjFrs.get(l.ID)||'');if(!f){toast(`${l.Title} : choisis un fournisseur de la liste (« ${RAV.adjFrs.get(l.ID)||'vide'} » inconnu)`,'ko');return;}
     if(f.ID===l.ID_Fournisseur){RAV.adjFrs.delete(l.ID);}}
@@ -8427,6 +8428,9 @@ document.addEventListener('input',e=>{
   else if(t.id==='raComF')RAV.comF=t.value;
   else if(t.id==='raQR'){RAV.qr=t.value;raFiltrerRevue();}
   else if(t.id==='raQP'){RAV.qp=t.value;raFiltrerPasser();}
+  else if(t.dataset&&t.dataset.raaddcode!==undefined){const sp=t.closest('tr')&&t.closest('tr').querySelector('[data-raaddlib]');if(sp){const c=t.value.trim().toUpperCase();const a=c?raArtExport(c):null;
+    if(!c)sp.innerHTML='';else if(!a)sp.innerHTML=RAV.exp?'<span style="color:#b91c1c">réf. inconnue dans l’export</span>':'';
+    else{const r=(raLignes()||[]).find(x=>x.a.code.toUpperCase()===c);sp.innerHTML=`→ <b>${esc(a.lib)}</b> <span class="muted">· ${esc(raTypeArticle(c,a.lib))}${r?` · stock ${raN0(r.a.stock)} · dispo ${raN0(r.dispo)} · vtes/mois ${raN0(r.moyMois)}`:''}${a.frs?` · fournisseur Image ${esc(a.frs)} ${esc(raFrsNom(raFrsDe(a.frs),''))}`:''}</span>`;}}}
   else if(t.dataset&&t.dataset.raq!==undefined){   // couleur dès la frappe (la quantité est enregistrée en quittant la case)
     const tr=t.closest('tr');const q=parseNum(t.value.trim()||'0')||0;
     // retaper le même chiffre ne déclenche pas « change » : on note la saisie dès la frappe
