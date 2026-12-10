@@ -3671,6 +3671,7 @@ function getLivraisonsBloquees(){
       }
     }else if(st==='prete a livrer'||st==='prête à livrer'){
       if(dateDep)res.push({s,j:daysSince(f(s,'Date_Livraison_Prevue')),depuis:f(s,'Date_Livraison_Prevue'),situation:`Prête — client attendu le ${_dateFr(prevue)}`,afaire:'Relancer le client pour qu\'il vienne chercher sa commande.'});
+      else if(!prevue){const d=f(s,'Date_Scan')||f(s,'Created'),j=daysSince(d);if(j>=SEUIL_BL_ATTENTE)res.push({s,j,depuis:d,situation:`Prête depuis ${j} j — client pas encore venu`,afaire:'Relancer le client pour qu\'il vienne chercher sa commande.'});}
     }
   });
   return res.sort((a,b)=>b.j-a.j);
@@ -9270,7 +9271,7 @@ function renderPreparations(){
           return`<div style="background:white;border:1px solid #bbf7d0;border-radius:8px;padding:10px 14px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:12px">
             <div style="min-width:0">
               <div style="font-weight:700;font-size:13.5px">${iconBLFC(bl)} ${bl} <span style="font-weight:400;color:var(--text-muted);font-size:12px">· ${client}</span>${estSurSite(s)?' <span style="font-size:11px;font-weight:700;color:#1e3a8a;background:#dbeafe;border-radius:6px;padding:2px 7px">🚚 Sur site</span>':''}</div>
-              <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px">Vendeur : <strong>${vendeur}</strong> · Préparé par : <strong>${mag}</strong></div>
+              <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px">Vendeur : <strong>${vendeur}</strong> · Préparé par : <strong>${mag}</strong>${(()=>{const d=f(s,'Date_Scan');if(!d)return '';const j=daysSince(d);return ` · prête depuis le ${_dateFr(d)}${j>=1?` (<strong style="color:${j>=SEUIL_BL_ATTENTE?'#b91c1c':'inherit'}">${j} j</strong>)`:''}`;})()}${f(s,'Date_Livraison_Prevue')?` · client prévu le <strong>${_dateFr(f(s,'Date_Livraison_Prevue'))}</strong>`:''}</div>
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">
             <button class="btn" onclick="openModifierPrete(${s.ID})" title="Corriger le client, le N° BL/FC ou le vendeur — ou remettre la préparation dans « À affecter »"
@@ -9284,7 +9285,9 @@ function renderPreparations(){
         }).join('');
       }
     }else{
-      pretesDash.style.display='none';
+      // Toujours visible : on sait où regarder, même quand rien n'attend
+      pretesDash.style.display='block';
+      if(pretesList)pretesList.innerHTML='<div style="font-size:12.5px;color:var(--text-muted)">Aucune commande préparée en attente du client.</div>';
     }
   }
 
@@ -10014,9 +10017,17 @@ function openSessionPanel(id){
     :`<div style="border:1px solid ${_site?'#93c5fd':'var(--border)'};background:${_site?'#eff6ff':'#fff'};border-radius:var(--radius-sm);padding:8px 12px;margin-bottom:12px;font-size:12.5px;color:${_site?'#1e3a8a':'var(--text-muted)'};display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
       <span>🚚 Livraison sur site : <strong>${_site?'OUI — le client signera sur la tablette du magasinier':'non'}</strong></span>
       <button class="btn" data-label="1" style="height:26px;font-size:11.5px${_site?'':';color:#1e3a8a;border-color:#93c5fd'}" onclick="this.disabled=true;basculerSurSite(${id})">${_site?'Retirer':'🚚 Marquer « sur site »'}</button></div>`);
+  // Préparation à l'avance : réglable tant que la commande n'est ni prête ni livrée (le vendeur a pu oublier de cocher)
+  const _prepS=f(s,'Preparation_Avance')===true||f(s,'Preparation_Avance')==='Yes'||f(s,'Preparation_Avance')===1||f(s,'Preparation_Avance')==='1';
+  const _ouvS=_stS==='bl emis'||_stS==='en cours de scan';
+  const _dPrev=f(s,'Date_Livraison_Prevue')?String(f(s,'Date_Livraison_Prevue')).slice(0,10):'';
+  const _blocPrep=!(_livCli&&_ouvS)?'':`<div style="border:1px solid ${_prepS?'#fdba74':'var(--border)'};background:${_prepS?'#fff7ed':'#fff'};border-radius:var(--radius-sm);padding:8px 12px;margin-bottom:12px;font-size:12.5px;color:${_prepS?'#9a3412':'var(--text-muted)'};display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+      <span>📦 Préparation : <strong>${_prepS?`À L'AVANCE — client attendu${_dPrev?' le '+_dateFr(_dPrev):''}`:'standard (client sur place)'}</strong></span>
+      <span style="display:flex;align-items:center;gap:6px">${_prepS?'':`<input type="date" id="sp-prep-date-${id}" value="${_dPrev}" title="Date prévue de passage du client (facultatif)" style="height:26px;font-size:11.5px;border:1px solid var(--border);border-radius:6px;padding:0 6px">`}
+      <button class="btn" data-label="1" style="height:26px;font-size:11.5px${_prepS?'':';color:#c2410c;border-color:#fdba74'}" onclick="this.disabled=true;basculerPrepAvance(${id})">${_prepS?'Repasser en standard':'📦 Préparer à l\'avance'}</button></span></div>`;
   // Sur site (BL, pas FC) : BL Image signé à ranger pour Docuware
   const _blocDW=(_livCli&&_finS&&_site&&!estNumeroFC(_numS))?`<div id="sp-dw-${id}" style="display:none;border:1px solid var(--border);border-radius:var(--radius-sm);padding:9px 12px;margin-bottom:12px;font-size:12.5px"></div>`:'';
-  openPanel(iconBLFC(f(s,'Numero_BL'))+' '+(f(s,'Numero_BL')||'BL'),_bandeauInc+_blocSite+_blocDW+_blocBLS+_blocBons+_blocDBC+html);
+  openPanel(iconBLFC(f(s,'Numero_BL'))+' '+(f(s,'Numero_BL')||'BL'),_bandeauInc+_blocPrep+_blocSite+_blocDW+_blocBLS+_blocBons+_blocDBC+html);
   if(_blocDW)majBlocDocuware(id);
   if(_avecBLS)majBlocBLSigne(id);
   if(_avecBons)majBlocBons(id);
@@ -11840,6 +11851,23 @@ async function basculerSurSite(sessionId){
     await spPatch('sites/BondeCommande','Sessions_Scan',sessionId,{Livraison_Site:v});
     s.Livraison_Site=v;
     toast(v?'🚚 Livraison sur site : le client signera sur la tablette du magasinier':'Livraison sur site retirée');
+    openSessionPanel(sessionId);
+    if(typeof renderPreparations==='function')renderPreparations();
+  }catch(e){toast('🔴 '+e.message,'ko');}
+}
+// ── Préparation à l'avance a posteriori (le vendeur a oublié de cocher à l'émission) ──
+// Le magasin voit alors « À préparer » et peut marquer « Commande prête — attendre le client ».
+async function basculerPrepAvance(sessionId){
+  const s=(DATA.sessionsScan||[]).find(x=>x.ID===sessionId);if(!s)return;
+  const avant=f(s,'Preparation_Avance')===true||f(s,'Preparation_Avance')==='Yes'||f(s,'Preparation_Avance')===1||f(s,'Preparation_Avance')==='1';
+  const v=!avant;
+  const d=v?(document.getElementById('sp-prep-date-'+sessionId)?.value||''):'';
+  const corps={Preparation_Avance:v};
+  if(v)corps.Date_Livraison_Prevue=d?d+'T12:00:00Z':null;
+  try{
+    await spPatch('sites/BondeCommande','Sessions_Scan',sessionId,corps);
+    Object.assign(s,corps);
+    toast(v?'📦 Préparation à l\'avance : le magasin peut préparer et marquer la commande prête':'Préparation repassée en standard');
     openSessionPanel(sessionId);
     if(typeof renderPreparations==='function')renderPreparations();
   }catch(e){toast('🔴 '+e.message,'ko');}
