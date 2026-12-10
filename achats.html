@@ -7386,7 +7386,11 @@ function renderReappro(){
   let h=raStructureHtml()+`<div class="filters">${chip('preparer','🧮 Préparer')}${chip('valider','✅ À valider',aval.length+renv.length)}${chip('passer','📤 À passer dans Image',apasser.length)}${chip('articles','📋 Articles & minimums')}</div>`;
   if(RAV.vue!=='valider'&&!RAV.exp&&!RAV.expP&&!RAV.ficP&&RAV.fic&&RAV.fic.length&&!RAV.expErr)setTimeout(()=>raOuvrirExport(RAV.fic[0].path,RAV.fic[0].nom,RAV.fic[0].date),0);
   if(RAV.vue==='valider')h+=raVueValider(aval,renv);
-  else if(RAV.vue==='passer')h+=raVuePasser(apasser);
+  else if(RAV.vue==='passer'){
+    // commandes entièrement saisies dans Image ces 30 derniers jours : visibles sur demande (ajout tardif, changement de fournisseur…)
+    const faites=D.filter(d=>d.Statut==='Validée'&&daEtat(d).k==='cmd'&&daysBetween(dk(d,'Date_Validation')||todayKey(),todayKey())<=30);
+    h+=`<div style="margin:0 0 8px;font-size:13px"><label style="display:inline-flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" data-rapasstout ${RAV.passTout?'checked':''}> Afficher aussi les commandes déjà saisies dans Image (30 derniers jours) <b>(${faites.length})</b></label></div>`;
+    h+=raVuePasser(RAV.passTout?apasser.concat(faites.filter(d=>!apasser.includes(d))):apasser);}
   else if(RAV.vue==='articles')h+=raBarreExport()+(RAV.exp?raVueArticles():'');
   else h+=raBarreExport()+(RAV.exp?raVuePreparer():'');
   box.innerHTML=h;
@@ -8298,6 +8302,7 @@ document.addEventListener('click',e=>{
   if((b=c('[data-rasaisi]'))){e.preventDefault();const v=b.dataset.rasaisi;RAV.qrSaisi=RAV.qrSaisi===v?'':v;raFiltrerRevue();window.scrollTo({top:Math.max(0,($('raBox').getBoundingClientRect().top+window.scrollY)-80)});return;}
   if((b=c('[data-raautox]'))){const k=b.dataset.raautox;showConfirm('Tout effacer',k==='prep'?'Effacer toutes les quantités saisies en préparation et les fournisseurs cochés ?':'Effacer toutes les décisions saisies sur cette commande ?','Tout effacer','danger').then(ok=>{if(!ok)return;
     if(k==='prep'){RAV.prep.clear();RAV.sel.clear();RAV.com='';RAV.autoPrep=null;}else{RAV.dec.clear();RAV.ajouts=[];RAV.miniEd.clear();RAV.autoRev=null;}raAutoSave();renderReappro();});return;}
+  if((b=c('[data-rapasstout]'))){RAV.passTout=b.checked;renderReappro();return;}
   if((b=c('[data-rapre]'))){try{localStorage.setItem('ra_preremplir',b.checked?'1':'0');}catch(e){}renderReappro();return;}
   if((b=c('[data-rafiltre]'))){RAV.filtre=b.dataset.rafiltre;renderReappro();return;}
   if((b=c('[data-raartf]'))){RAV.artF=b.dataset.raartf;RAV.artLim=300;renderReappro();return;}
