@@ -8170,13 +8170,17 @@ function raVueArticles(){
   const ed=raPeutArticles(),val=raPeutValider();const rows=raLignes();const q=RAV.artQ.trim().toUpperCase();
   const fin=r=>{const e=RAV.artEd.get(r.a.code.toUpperCase());return e&&e.mini!=null&&e.mini!==''?parseNum(e.mini):r.mini;};
   const F={suivis:r=>r.suivi,valides:r=>r.miniValide,ecart:r=>!r.exclu&&fin(r)!==r.a.seuil&&(r.miniValide||RAV.artNonVal),exclus:r=>r.exclu&&!r.a.pseudo,tous:r=>!r.a.pseudo};
-  const R=rows.filter(F[RAV.artF]||F.suivis).filter(r=>(!RAV.artFrs||r.frsCode===RAV.artFrs)&&(!RAV.type||r.type===RAV.type)&&(!q||r.a.code.toUpperCase().includes(q)||r.a.lib.toUpperCase().includes(q)));
+  const cherche=r=>(!RAV.artFrs||r.frsCode===RAV.artFrs)&&(!RAV.type||r.type===RAV.type)&&(!q||r.a.code.toUpperCase().includes(q)||r.a.lib.toUpperCase().includes(q));
+  let R=rows.filter(F[RAV.artF]||F.suivis).filter(cherche),elargi=false;
+  // une recherche qui ne trouve rien dans le filtre choisi (ex. « Articles suivis ») cherche dans tous les articles
+  if(q&&!R.length&&RAV.artF!=='tous'){R=rows.filter(F.tous).filter(cherche);elargi=R.length>0;}
   const nVal=rows.filter(r=>r.miniValide).length,nProp=rows.filter(r=>!r.miniValide&&r.miniProp>0&&!r.exclu).length;
   const frsOpts=[...new Set(rows.filter(r=>r.suivi||r.miniValide).map(r=>r.frsCode))].sort();
   const imp=rows.filter(r=>F.ecart(r));
   let h=`<div class="ra-tools"><input class="search" id="raArtQ" placeholder="🔍 réf. ou désignation" value="${esc(RAV.artQ)}" style="width:220px">
     <select id="raArtFrs"><option value="">Tous les fournisseurs</option>${frsOpts.map(c=>{const f=raFrsDe(c);return `<option value="${esc(c)}" ${RAV.artFrs===c?'selected':''}>${esc(c)} — ${esc(raFrsNom(f,c))}</option>`;}).join('')}</select>
     ${['',...RA_TYPES].map(t=>`<button class="chip ${RAV.type===t?'on':''}" data-ratype="${t}">${t||'Tous types'}</button>`).join('')}</div>
+    ${elargi?`<div class="rx-ban info" style="margin:6px 0;width:100%">« ${esc(RAV.artQ.trim())} » n’est pas dans « ${{suivis:'Articles suivis',valides:'Mini validés',ecart:'À importer dans Image',exclus:'Exclus'}[RAV.artF]||RAV.artF} » : résultat cherché dans <b>tous les articles</b>.</div>`:''}
     <div class="filters">${[['suivis','Articles suivis'],['valides','Mini validés ('+nVal+')'],['ecart','À importer dans Image ('+imp.length+')'],['exclus','Exclus'],['tous','Tous']].map(([k,l])=>`<button class="chip ${RAV.artF===k?'on':''}" data-raartf="${k}">${l}</button>`).join('')}</div>
     <div class="ra-bar" style="margin-bottom:10px"><span><b>${nVal}</b> minis validés · <b>${nProp}</b> proposés non validés</span><span style="flex:1"></span>
       ${val&&RAV.artF!=='exclus'?`<button class="btn sm" id="raValProp" title="Recopie le mini proposé comme mini validé pour les articles affichés qui n’en ont pas">✓ Valider les propositions affichées</button>`:''}
