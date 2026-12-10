@@ -7223,7 +7223,7 @@ const RA_TYPES=['Tubes','Assemblage','Spéciale'];
 const RA_ETATS={rupture:['Rupture','#c62828','#ffebee'],sousmini:['Sous le mini','#e65100','#fff3e0'],acmd:['À commander','#1565c0','#e8f2fd'],ok:['OK','#2e7d32','#e8f5e9'],surstock:['Surstock','#6a1b9a','#f3e5f5'],irregulier:['Irrégulier','#546e7a','#eef1f6'],ancien:['Plus vendu depuis 6 mois','#795548','#efebe9'],dormant:['Dormant (stock sans vente)','#795548','#efebe9'],inactif:['Sans stock ni vente','#90a4ae','#f4f6f9'],exclu:['Exclu','#90a4ae','#f4f6f9'],na:['Absent de l’export','#90a4ae','#f4f6f9']};
 let RA_ERR='';
 const RAV={vue:null,exp:null,expP:null,expErr:'',fic:null,ficErr:'',sel:new Set(),ouv:null,filtre:'acmd',type:'',q:'',prep:new Map(),com:'',revue:null,dec:new Map(),ajouts:[],miniEd:new Map(),
-  artEd:new Map(),artF:'suivis',artQ:'',artFrs:'',artLim:300,artNonVal:true,artEntete:false,nosplit:new Set(),transit:new Map(),artIdx:new Map(),cache:null,adj:new Map(),adjAdd:new Map(),colEd:new Map()};
+  artEd:new Map(),artF:'suivis',artQ:'',artFrs:'',artLim:300,artNonVal:true,artEntete:false,nosplit:new Set(),transit:new Map(),artIdx:new Map(),cache:null,adj:new Map(),adjFrs:new Map(),qp:'',adjAdd:new Map(),colEd:new Map()};
 const raUser=()=>sessionStorage.getItem('user_name')||'';
 const raPeutPreparer=()=>!lectureSeule();
 const raPeutValider=()=>estValideur();
@@ -7393,6 +7393,7 @@ function renderReappro(){
   {const tb=document.querySelector('.topbar'),tabs=document.querySelector('.tabs');document.documentElement.style.setProperty('--ra-top',((tb&&tb.offsetHeight)||0)+((tabs&&tabs.offsetHeight)||0)+'px');}
   raMajCompteurs();
   if(RAV.vue==='valider'&&(RAV.qr||RAV.qrPos||RAV.qrSaisi))raFiltrerRevue();
+  if(RAV.vue==='passer'&&RAV.qp)raFiltrerPasser();
 }
 function raBarreExport(){
   const ex=RAV.exp,F=RAV.fic||[];
@@ -7954,6 +7955,7 @@ function raVuePasser(D){
   const ed=raPeutPreparer();
   const dl=ed&&RAV.exp?`<datalist id="dlRaArtP">${RAV.exp.arts.filter(a=>!a.pseudo).map(a=>`<option value="${esc(a.code)}">${esc(a.lib)}</option>`).join('')}</datalist>`:'';
   return dl+raDlTransit()+`<div class="muted" style="margin:0 0 10px;font-size:12.5px">Saisis chaque commande dans Image (liste imprimée ou fichier Excel), puis range le PDF du BC dans « Dossier partage › Bon de commande » : le portail relie automatiquement les lignes au BC. Avant la saisie, tu peux ajuster une quantité (colisage, minimum de commande…) : l’ajustement est noté sur la demande, Fabrice le voit. Fichier Image : 2 colonnes (référence, quantité) ; Image crée une commande par fournisseur, Patricia complète ensuite le transitaire et les infos de chaque commande.</div>`+
+  `<div class="ra-tools" style="margin:0 0 6px"><input class="search" id="raQP" placeholder="🔍 Filtrer : fournisseur, code (F102), réf. ou désignation" value="${esc(RAV.qp||'')}" style="width:460px;max-width:100%"><span class="muted" id="raQPn" style="font-size:12.5px;align-self:center"></span></div>`+
   D.map(d=>{const G=raGroupesPasser(d);const nAdj=raNbAjust(d);
     const hist=String(d.Commentaire||'').split('\n').filter(x=>/^\[Ajustement/.test(x));
     return `<div class="card"><div class="card-b"><div class="ra-rh"><div><h3 style="margin:0">📤 ${esc(d.Title)} ${raEstTest(d)?'<span class="ra-e" style="color:#b45309;background:#fff7ed">TEST</span> ':''}<span class="st ${daEtat(d).cls}">${esc(daEtat(d).lbl)}</span></h3>
@@ -7963,7 +7965,7 @@ function raVuePasser(D){
       ${G.map(g=>{const k=d.ID+'|'+g.k;const B=raBlocs(d,g);const split=B.length>1;const both=raADeuxCats(g);
         const tr=RAV.transit.has(k)?RAV.transit.get(k):((g.f&&g.f.Code_Transitaire)||'');
         const ajouts=(RAV.adjAdd.get(d.ID)||[]).map((x,i)=>({...x,i})).filter(x=>String(x.gk)===String(g.k));
-        return `<div class="ra-gh" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>${esc(g.nom)}</b> ${g.f&&g.f.Code_Image?`<span class="mono muted">${esc(g.f.Code_Image)}</span>`:''} · ${esc(raTypeAchat(g.f,null))} · ${g.L.length} ligne${g.L.length>1?'s':''}
+        return `<div class="ra-grp ra-pgrp" data-ranom="${esc(nCore(g.nom+' '+(g.f?(g.f.Title||'')+' '+(g.f.Nom_Court||'')+' '+(g.f.Code_Image||''):'')))}"><div class="ra-gh" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">🏭 <b class="ra-fn">${esc(g.nom)}</b> ${g.f&&g.f.Code_Image?`<span class="mono muted">${esc(g.f.Code_Image)}</span>`:''} · ${esc(raTypeAchat(g.f,null))} · ${g.L.length} ligne${g.L.length>1?'s':''}
           ${split?`<span class="st st-valid">${B.length} commandes : Tubes / Autres articles</span>`:raStatutBC(g.L)}
           <span style="flex:1"></span>${ed?`<label class="muted" style="font-size:12px" title="Code transitaire Image pour cette commande (liste : clé TRANSITAIRES de Parametres_Achats ; défaut du fournisseur via ⚙ dans « Préparer »)">Transitaire <input class="ra-in sm" data-ratransit="${esc(k)}" list="dlTransit" value="${esc(tr)}" placeholder="code" style="width:70px"> ${raTransitLbl(tr,g.f)}</label>
           ${both?`<label class="muted" style="font-size:12px" title="Coché : une commande pour les tubes, une pour les autres articles (le transitaire fait ses assemblages). Décoche pour tout passer en une seule commande."><input type="checkbox" data-rasplit="${esc(k)}" ${split?'checked':''}> séparer tubes / autres</label>`:''}
@@ -7974,7 +7976,7 @@ function raVuePasser(D){
           ${bl.L.map(l=>raLignePasser(d,l,ed,g)).join('')}
           ${aj.map(x=>{const a=raArtExport(x.code);return `<tr class="ra-q"><td class="mono"><b>${esc(x.code)}</b> <span class="ra-e" style="color:#1565c0;background:#e8f2fd">ajout</span></td><td>${esc(a?a.lib:'')}</td><td>${esc(raTypeArticle(x.code,a?a.lib:''))}</td><td class="r">${raN0(raColis(x.code))}</td><td class="r"><b>${raN0(raNum(x.q))}</b></td><td></td><td><button class="ra-x" data-raaddx="${d.ID}|${x.i}" title="Retirer cet ajout">✕</button></td></tr>`;}).join('')}
           ${ed&&dernier&&g.L.some(l=>!l.N_Commande)?`<tr class="ra-addrow"><td colspan="7"><span class="ra-sub">＋ Ajouter chez ${esc(g.nom)} :</span> <input class="ra-in mono" data-raaddcode list="dlRaArtP" placeholder="réf." style="width:110px;text-align:left"> <input class="ra-in sm" data-raaddq placeholder="qté" inputmode="decimal"> <button class="btn sm" data-raadd="${d.ID}" data-ragk="${esc(g.k)}">Ajouter</button>${split?' <span class="ra-sub">(rangé automatiquement dans Tubes ou Autres)</span>':''}</td></tr>`:''}
-          </tbody></table>`;}).join('')}`;}).join('')}
+          </tbody></table>`;}).join('')}</div>`;}).join('')}
       ${ed&&nAdj?`<div class="ra-pied"><span><b>${nAdj}</b> ajustement${nAdj>1?'s':''} non enregistré${nAdj>1?'s':''}</span><span style="flex:1"></span><button class="btn ghost" data-raadjannul="${d.ID}">Annuler</button><button class="btn primary" data-raadjsave="${d.ID}">💾 Enregistrer les ajustements</button></div>`:''}
     </div></div>`;}).join('');
 }
@@ -8036,28 +8038,46 @@ function raColis(code){
   const k=String(code).toUpperCase();if(RAV.colEd.has(k)&&raNum(RAV.colEd.get(k))>0)return raNum(RAV.colEd.get(k));
   const ar=RAV.artIdx.get(k);if(ar&&+ar.Colisage>0)return +ar.Colisage;const a=raArtExport(code);return a?(a.colImage||a.col||1):1;
 }
-function raNbAjust(d){const L=daLignes(d.ID);return L.filter(l=>RAV.adj.has(l.ID)&&RAV.adj.get(l.ID)!==+l.Quantite).length+(RAV.adjAdd.get(d.ID)||[]).length+[...RAV.colEd.keys()].filter(k=>L.some(l=>String(l.Title).toUpperCase()===k)).length;}
+// Filtre de « À passer dans Image » : fournisseur entier (nom / code) ou lignes (réf., désignation)
+function raFiltrerPasser(){
+  const q=nCore(RAV.qp||'');let nf=0,tf=0;
+  document.querySelectorAll('#raBox .ra-pgrp').forEach(gr=>{tf++;const frsOk=!q||(gr.dataset.ranom||'').includes(q);let vis=0;
+    gr.querySelectorAll('tbody tr:not(.ra-addrow)').forEach(tr=>{const ok=frsOk||nCore(tr.textContent+' '+[...tr.querySelectorAll('input')].map(i=>i.value).join(' ')).includes(q);tr.style.display=ok?'':'none';if(ok)vis++;});
+    gr.querySelectorAll('.ra-sbh').forEach(h=>{const t=h.nextElementSibling;h.style.display=!t||[...t.querySelectorAll('tbody tr:not(.ra-addrow)')].some(r=>r.style.display!=='none')?'':'none';});
+    const ok=frsOk||vis>0;gr.style.display=ok?'':'none';if(ok)nf++;});
+  const c=$('raQPn');if(c)c.textContent=q?`${nf} fournisseur${nf>1?'s':''} sur ${tf}`:'';
+}
+function raNbAjust(d){const L=daLignes(d.ID);return L.filter(l=>RAV.adj.has(l.ID)&&RAV.adj.get(l.ID)!==+l.Quantite).length+L.filter(l=>RAV.adjFrs.has(l.ID)).length+(RAV.adjAdd.get(d.ID)||[]).length+[...RAV.colEd.keys()].filter(k=>L.some(l=>String(l.Title).toUpperCase()===k)).length;}
 function raLignePasser(d,l,ed,g){
   const lock=!!l.N_Commande,v=+l.Quantite||0,q=RAV.adj.has(l.ID)?RAV.adj.get(l.ID):v,col=raColis(l.Title),k=String(l.Title).toUpperCase();
   const ar=RAV.artIdx.get(k),a=raArtExport(l.Title);
   const colIn=ed&&!lock?`<input class="ra-in sm" data-racolis="${esc(l.Title)}" value="${esc(RAV.colEd.has(k)?RAV.colEd.get(k):(ar&&+ar.Colisage>0?ar.Colisage:''))}" placeholder="${raN0(a?(a.colImage||a.col):1)}" title="Colisage d’achat (mémorisé pour les prochains calculs)">`:raN0(col);
   const hors=col>1&&q>0&&Math.abs(q/col-Math.round(q/col))>1e-9;
   const qIn=ed&&!lock?`<div class="ra-qw"><input class="ra-in ${q!==v?'mod':''}" data-rapqa="${l.ID}" inputmode="decimal" value="${q||''}" placeholder="0">${hors?`<button class="ra-x re" data-raarr="${l.ID}" tabindex="-1" title="Arrondir au colis supérieur : ${raN0(Math.ceil(q/col)*col)}">⤒</button>`:''}<button class="ra-x" data-razqa="${l.ID}" tabindex="-1" title="Ne pas commander">✕</button></div>${q!==v?`<div class="ra-sub">validé : ${raN0(v)}</div>`:''}${hors?'<div class="ra-sub" style="color:#b45309">pas un multiple du colis</div>':''}`:`<b>${raN0(v)}</b>`;
-  return `<tr class="${q!==v?'ra-q':''}"><td class="mono"><b>${esc(l.Title)}</b></td><td>${esc(daDes(l))}${l.Fournisseur_Initial?` <span class="ra-sub">(au lieu de ${esc(l.Fournisseur_Initial)})</span>`:''}${g&&raHorsFichier(l,g)?` <span class="ra-e" style="color:#b45309;background:#fff7ed" data-tip="Dans Image, cet article est rattaché à ${esc((raArtExport(l.Title)||{}).frs||'un autre fournisseur')} : le fichier l’enverrait chez lui. Il est donc exclu du fichier, à saisir à la main dans cette commande.">à saisir à la main</span>`:''}</td><td>${esc(raTypeArticle(l.Title,l.Designation))}</td><td class="r">${colIn}</td><td class="r">${qIn}</td><td>${esc(l.Client&&l.Client!=='Stock'?l.Client:'')}</td><td>${l.N_Commande?`<span class="st st-ok">${esc(l.N_Commande)}</span>`:'—'}</td></tr>`;
+  const nf=RAV.adjFrs.get(l.ID);
+  const frsCh=ed&&!lock?(nf!=null?`<div class="ra-sub" style="margin-top:3px">⇄ vers <input class="ra-in frs" data-rafrsin="${l.ID}" list="dlFrs" value="${esc(nf)}" placeholder="nouveau fournisseur" style="width:170px;text-align:left"> <button class="ra-x" data-rafrsx="${l.ID}" title="Garder ${esc(l.Fournisseur||'')}">✕</button>${nf&&!matchFrs(nf)?' <span style="color:#b91c1c">fournisseur inconnu</span>':''}</div>`
+    :` <button class="btn sm ghost" data-rafrsch="${l.ID}" style="padding:0 6px;font-size:11.5px" title="Commander cet article chez un autre fournisseur (noté dans l’historique)">⇄ fournisseur</button>`):'';
+  return `<tr class="${q!==v||nf!=null?'ra-q':''}"><td class="mono"><b>${esc(l.Title)}</b></td><td>${esc(daDes(l))}${frsCh}${l.Fournisseur_Initial?` <span class="ra-sub">(au lieu de ${esc(l.Fournisseur_Initial)})</span>`:''}${g&&raHorsFichier(l,g)?` <span class="ra-e" style="color:#b45309;background:#fff7ed" data-tip="Dans Image, cet article est rattaché à ${esc((raArtExport(l.Title)||{}).frs||'un autre fournisseur')} : le fichier l’enverrait chez lui. Il est donc exclu du fichier, à saisir à la main dans cette commande.">à saisir à la main</span>`:''}</td><td>${esc(raTypeArticle(l.Title,l.Designation))}</td><td class="r">${colIn}</td><td class="r">${qIn}</td><td>${esc(l.Client&&l.Client!=='Stock'?l.Client:'')}</td><td>${l.N_Commande?`<span class="st st-ok">${esc(l.N_Commande)}</span>`:'—'}</td></tr>`;
 }
 async function raAjusterEnregistrer(did){
   const d=(DATA.da||[]).find(x=>x.ID===did);if(!d)return;
   const L=daLignes(did),chg=L.filter(l=>!l.N_Commande&&RAV.adj.has(l.ID)&&RAV.adj.get(l.ID)!==+l.Quantite),add=(RAV.adjAdd.get(did)||[]).filter(x=>raNum(x.q)>0);
+  const fch=L.filter(l=>!l.N_Commande&&RAV.adjFrs.has(l.ID)&&!(RAV.adj.has(l.ID)&&!(RAV.adj.get(l.ID)>0)));
+  for(const l of fch){const f=matchFrs(RAV.adjFrs.get(l.ID)||'');if(!f){toast(`${l.Title} : choisis un fournisseur de la liste (« ${RAV.adjFrs.get(l.ID)||'vide'} » inconnu)`,'ko');return;}
+    if(f.ID===l.ID_Fournisseur){RAV.adjFrs.delete(l.ID);}}
+  const fchOk=fch.filter(l=>RAV.adjFrs.has(l.ID));
   const cols=[...RAV.colEd.entries()].filter(([k])=>L.some(l=>String(l.Title).toUpperCase()===k)||add.some(x=>x.code.toUpperCase()===k));
-  if(!chg.length&&!add.length&&!cols.length){toast('Rien à enregistrer','wa');return;}
-  const det=[...chg.map(l=>`${l.Title} : ${raN0(+l.Quantite)} → ${raN0(RAV.adj.get(l.ID))}`),...add.map(x=>`+ ${x.code} × ${raN0(raNum(x.q))}`)];
-  const motifs=['Colisage','Minimum de commande fournisseur','Disponibilité fournisseur','Autre'];
+  if(!chg.length&&!add.length&&!cols.length&&!fchOk.length){toast('Rien à enregistrer','wa');renderReappro();return;}
+  const det=[...fchOk.map(l=>`${l.Title} : fournisseur ${l.Fournisseur||'?'} → ${matchFrs(RAV.adjFrs.get(l.ID)).Title}`),...chg.map(l=>`${l.Title} : ${raN0(+l.Quantite)} → ${raN0(RAV.adj.get(l.ID))}`),...add.map(x=>`+ ${x.code} × ${raN0(raNum(x.q))}`)];
+  const motifs=fchOk.length&&!chg.length&&!add.length?['Changement de fournisseur (demandé par Fabrice)','Changement de fournisseur','Disponibilité fournisseur','Autre']:['Colisage','Minimum de commande fournisseur','Disponibilité fournisseur','Changement de fournisseur (demandé par Fabrice)','Autre'];
   if(!await showConfirm('Enregistrer les ajustements',`<div style="font-size:13px">${det.length?det.map(x=>esc(x)).join('<br>'):'<span class="muted">Colisages seulement</span>'}${cols.length?`<div class="muted" style="margin-top:6px">Colisage mémorisé : ${cols.map(([k,v])=>esc(k+' = '+v)).join(', ')}</div>`:''}</div>
     ${det.length?`<div style="margin-top:10px;display:grid;grid-template-columns:auto 1fr;gap:6px 10px;align-items:center"><label>Motif</label><select id="raAdjM">${motifs.map(m=>`<option>${m}</option>`).join('')}</select><label>Précision</label><input id="raAdjT" placeholder="facultatif"></div><div class="muted" style="font-size:12px;margin-top:6px">L’ajustement est noté sur la demande (visible par Fabrice). Pas de nouvelle validation.</div>`:''}`,'💾 Enregistrer'))return;
   const motif=(($('raAdjM')||{}).value||'Colisage'),txt=String(($('raAdjT')||{}).value||'').trim(),u=raUser();
   busyOn('Enregistrement des ajustements…');
   try{
     for(const l of chg){const q=RAV.adj.get(l.ID);if(q>0){await spPatch('Lignes_Demande_Achat',l.ID,{Quantite:q},l);l.Quantite=q;}else await spDelete('Lignes_Demande_Achat',l.ID,l);}
+    for(const l of fchOk){const f=matchFrs(RAV.adjFrs.get(l.ID));const b={ID_Fournisseur:f.ID,Fournisseur:f.Title,...(l.Fournisseur_Initial?{}:{Fournisseur_Initial:_trunc(l.Fournisseur||'')})};
+      await spPatch('Lignes_Demande_Achat',l.ID,b,l);Object.assign(l,b);}
     const hasCli=L.some(l=>l.Client&&l.Client!=='Stock');
     for(const x of add){const a=raArtExport(x.code);const g=raGroupesPasser(d).find(z=>String(z.k)===String(x.gk))||{};
       const b=sansVide({Title:_trunc(x.code.toUpperCase()),ID_Demande:did,Designation:_trunc(a?a.lib:''),Quantite:raNum(x.q),ID_Fournisseur:g.f?g.f.ID:null,Fournisseur:g.f?g.f.Title:(g.nom||null),Client:hasCli?'Stock':null});
@@ -8066,7 +8086,7 @@ async function raAjusterEnregistrer(did){
     if(det.length){const rest=daLignes(did).filter(l=>!chg.some(c=>c.ID===l.ID&&!(RAV.adj.get(l.ID)>0))).length+add.length;
       const ligne=`[Ajustement ${u.split(' ')[0]||'Patricia'} ${fmtD(todayKey())}] ${motif}${txt?' — '+txt:''} : ${det.join(' ; ')}`;
       await spPatch('Demandes_Achat',did,{Commentaire:ligne+(d.Commentaire?'\n'+d.Commentaire:''),...(rest?{}:{Statut:'Annulée'})},d);}
-    chg.forEach(l=>RAV.adj.delete(l.ID));RAV.adjAdd.delete(did);cols.forEach(([k])=>RAV.colEd.delete(k));
+    chg.forEach(l=>RAV.adj.delete(l.ID));fch.forEach(l=>RAV.adjFrs.delete(l.ID));RAV.adjAdd.delete(did);cols.forEach(([k])=>RAV.colEd.delete(k));
     busyOff();await reloadAll();renderReappro();toast('✓ Ajustements enregistrés','ok');
   }catch(e){busyOff();toast('🔴 '+e.message,'ko');await reloadAll();}
 }
@@ -8292,7 +8312,9 @@ document.addEventListener('click',e=>{
     if(!code||!(raNum(q)>0)){toast('Réf. et quantité','wa');return;}if(RAV.exp&&!raArtExport(code)){toast(`Réf. ${code} absente de l’export : vérifie le code`,'wa');return;}
     const did=+b.dataset.raadd;const A=RAV.adjAdd.get(did)||[];A.push({code,q,gk:b.dataset.ragk});RAV.adjAdd.set(did,A);renderReappro();return;}
   if((b=c('[data-raaddx]'))){const [did,i]=b.dataset.raaddx.split('|').map(Number);const A=RAV.adjAdd.get(did)||[];A.splice(i,1);RAV.adjAdd.set(did,A);renderReappro();return;}
-  if((b=c('[data-raadjannul]'))){const did=+b.dataset.raadjannul;daLignes(did).forEach(l=>{RAV.adj.delete(l.ID);RAV.colEd.delete(String(l.Title).toUpperCase());});RAV.adjAdd.delete(did);renderReappro();return;}
+  if((b=c('[data-rafrsch]'))){RAV.adjFrs.set(+b.dataset.rafrsch,'');renderReappro();const i=document.querySelector(`[data-rafrsin="${b.dataset.rafrsch}"]`);if(i)i.focus();return;}
+  if((b=c('[data-rafrsx]'))){RAV.adjFrs.delete(+b.dataset.rafrsx);renderReappro();return;}
+  if((b=c('[data-raadjannul]'))){const did=+b.dataset.raadjannul;daLignes(did).forEach(l=>{RAV.adj.delete(l.ID);RAV.adjFrs.delete(l.ID);RAV.colEd.delete(String(l.Title).toUpperCase());});RAV.adjAdd.delete(did);renderReappro();return;}
   if((b=c('[data-rabcok]'))){const i=b.parentElement.querySelector('[data-rabcnum]');raSaisiImage(b.dataset.rabcok,i?i.value:'');return;}
   if((b=c('[data-raadjsave]'))){raAjusterEnregistrer(+b.dataset.raadjsave);return;}
   if(c('input,select,textarea,label'))return;
@@ -8341,6 +8363,7 @@ document.addEventListener('change',e=>{
   if(t.id==='raFic'){const f=(RAV.fic||[]).find(x=>x.path===t.value);if(f){RAV.prep.clear();RAV.bible=null;raOuvrirExport(f.path,f.nom,f.date);}return;}
   if(t.dataset.rasel!==undefined){t.checked?RAV.sel.add(t.dataset.rasel):RAV.sel.delete(t.dataset.rasel);raMajPied();return;}
   if(t.id==='raArtFrs'){RAV.artFrs=t.value;RAV.artLim=300;renderReappro();return;}
+  if(t.dataset.rafrsin!==undefined){RAV.adjFrs.set(+t.dataset.rafrsin,t.value.trim());const y=window.scrollY;renderReappro();window.scrollTo(0,y);return;}
   if(t.dataset.rapqa!==undefined){const id=+t.dataset.rapqa;const v=t.value.trim();const n=v===''?0:parseNum(v);RAV.adj.set(id,n>0?n:0);renderReappro();return;}
   if(t.dataset.racolis!==undefined){const k=t.dataset.racolis.toUpperCase();if(t.value.trim()==='')RAV.colEd.delete(k);else RAV.colEd.set(k,t.value.trim());renderReappro();return;}
   if(t.id==='raTest'){RAV.test=t.checked;raMajPied();return;}
@@ -8391,6 +8414,7 @@ document.addEventListener('input',e=>{
   else if(t.id==='raCom')RAV.com=t.value;
   else if(t.id==='raComF')RAV.comF=t.value;
   else if(t.id==='raQR'){RAV.qr=t.value;raFiltrerRevue();}
+  else if(t.id==='raQP'){RAV.qp=t.value;raFiltrerPasser();}
   else if(t.dataset&&t.dataset.raq!==undefined){   // couleur dès la frappe (la quantité est enregistrée en quittant la case)
     const tr=t.closest('tr');const q=parseNum(t.value.trim()||'0')||0;
     // retaper le même chiffre ne déclenche pas « change » : on note la saisie dès la frappe
