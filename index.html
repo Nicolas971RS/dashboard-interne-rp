@@ -1572,7 +1572,9 @@ let _historiqueDispo=true;
 // Les fiches « Réception conteneur » (contrôle magasin des arrivages, créées par le Portail Achats)
 // ne sont pas des BL vendeurs : on les écarte ici, une fois pour tout le Dashboard.
 const _estReceptionScan=x=>/r[ée]ception conteneur/i.test(String(x&&x.Type_Operation&&typeof x.Type_Operation==='object'?(x.Type_Operation.Value||''):(x&&x.Type_Operation||'')));
-async function fetchSessionsScan(){return (await _fetchSessionsScanBrut()).filter(x=>!_estReceptionScan(x));}
+// Les fiches d'inventaire annuel (une par famille, créées par l'onglet Inventaire du Portail Achats) ne sont pas des BL non plus.
+const _estInventaireScan=x=>/inventaire physique/i.test(String(x&&x.Type_Operation&&typeof x.Type_Operation==='object'?(x.Type_Operation.Value||''):(x&&x.Type_Operation||'')));
+async function fetchSessionsScan(){return (await _fetchSessionsScanBrut()).filter(x=>!_estReceptionScan(x)&&!_estInventaireScan(x));}
 async function _fetchSessionsScanBrut(){
   const qs=sel=>`$select=${sel}&$orderby=ID desc&$top=2000`;
   for(let essai=0;essai<4;essai++){
@@ -16006,7 +16008,7 @@ function openEmissionBL(){
         <label style="font-size:12px;font-weight:700;color:var(--text-muted);display:block;margin-bottom:6px">Type d'opération</label>
         <div style="display:flex;gap:8px">
           <button type="button" id="em-type-liv" class="em-type-btn em-active" onclick="setEmissionType('Livraison client')">📦 Livraison client</button>
-          <button type="button" id="em-type-inv" class="em-type-btn" onclick="setEmissionType('Inventaire physique')">📋 Inventaire physique</button>
+          <button type="button" id="em-type-inv" class="em-type-btn" style="display:none" title="Remplacé par l'onglet Inventaire du Portail Achats" onclick="setEmissionType('Inventaire physique')">📋 Inventaire physique</button>
         </div>
       </div>
       <div>
