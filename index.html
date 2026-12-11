@@ -7432,6 +7432,7 @@ function dbcRowCompact(i){
   return`<tr class="${urg.row}"><td><span class="urg ${urg.cls}">${urg.lbl}</span></td><td class="cname">${f(i,'NomClient')||f(i,'Title')||'—'}</td><td class="mono">${fmtDate(f(i,'Date_Enl_x00e8_vement'))}</td><td class="amt" style="${days>5&&f(i,'Statut')!=='BC Reçu'?'color:var(--red)':''}">${fmtMoney(f(i,'Montant_HT'))}</td><td>${getDBCVendeur(i)}</td><td>${bDBC(f(i,'Statut'))}</td><td><div class="btn-grp">
     <button class="btn" onclick="openDBCPanel(${i.ID})">🔍 Détail</button>
     ${days>10&&f(i,'Statut')!=='BC Reçu'?`<button class="btn w" onclick="openDBCPanel(${i.ID})">⚡ Escalade</button>`:`<button class="btn" onclick="openDBCPanel(${i.ID})">📧 Relancer</button>`}
+    <button class="btn" onclick="event.stopPropagation();supprimerDBC(${i.ID})" title="Supprimer cette demande (doublon, erreur de saisie)" style="color:#b91c1c;border-color:#fca5a5">🗑</button>
   </div></td></tr>`;
 }
 
@@ -7454,6 +7455,7 @@ function dbcRowFull(i){
   return`<tr class="${urg.row}" style="${rowStyle}" onclick="openDBCPanel(${i.ID})"><td><span class="urg ${urg.cls}">${urg.lbl}</span></td><td class="ref">DBC-${i.ID}</td><td class="cname">${f(i,'NomClient')||f(i,'Title')||'—'}</td><td style="font-size:11.5px">${f(i,'Chefdechantier')||'—'}</td><td>${f(i,'Nom_Employ_x00e9_')||'—'}</td><td class="ref" style="color:var(--blue)">${devisRef}</td><td class="mono">${f(i,'N_x00b0_BL')||'—'}</td><td class="mono">${fmtDate(f(i,'Date_Enl_x00e8_vement'))}</td><td class="amt" style="${days>5&&!isReceu?'color:var(--red)':''}">${fmtMoney(f(i,'Montant_HT'))}</td><td>${vendeur}</td><td>${bDBC(f(i,'Statut'))}</td><td class="mono" style="text-align:center;${nbRel>=2?'color:var(--red);font-weight:700':''}">${nbRel}${hasAttach?' 📎':''}</td><td onclick="event.stopPropagation()"><div class="btn-grp">
     <button class="btn" onclick="openDBCPanel(${i.ID})">🔍 Détail</button>
     ${days>10&&!isReceu?`<button class="btn w" onclick="openDBCPanel(${i.ID})">⚡ Escalade</button>`:`<button class="btn" onclick="openDBCPanel(${i.ID})">📧 Relancer</button>`}
+    <button class="btn" onclick="event.stopPropagation();supprimerDBC(${i.ID})" title="Supprimer cette demande (doublon, erreur de saisie)" style="color:#b91c1c;border-color:#fca5a5">🗑</button>
   </div></td></tr>`;
 }
 
@@ -16584,6 +16586,30 @@ async function escaladerDBC(id){
     renderDBCTable();updateBadges();
     openDBCPanel(id);
   }catch(e){toast('🔴 Erreur : '+e.message,'ko');}
+}
+
+// ── Suppression d'une demande de BC (doublon, erreur de saisie) ──
+// La suppression passe par spDelete → tracée dans le Journal d'audit. Les pièces jointes partent avec l'élément.
+async function supprimerDBC(id){
+  const item=(DATA.dbc||[]).find(i=>i.ID===id);if(!item)return;
+  const e=v=>String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;');
+  const bl=String(f(item,'N_x00b0_BL')||'').trim();
+  const doublons=bl?(DATA.dbc||[]).filter(i=>i.ID!==id&&String(f(i,'N_x00b0_BL')||'').trim()===bl):[];
+  const recu=f(item,'Statut')==='BC Reçu';
+  const det=`<strong>DBC-${id}</strong> — ${e(f(item,'NomClient')||f(item,'Title')||'—')}<br>
+    BL ${e(bl||'—')} · devis ${e(getDevisRefForDBC(item))} · ${fmtMoney(f(item,'Montant_HT'))} · enlèvement du ${fmtDate(f(item,'Date_Enl_x00e8_vement'))}<br>
+    Statut : ${e(f(item,'Statut')||'—')} · relances : ${Number(f(item,'Nb_Relances')||0)}`
+    +(doublons.length?`<br><br>ℹ️ Même BL que : ${doublons.map(d=>`<strong>DBC-${d.ID}</strong> (${fmtMoney(f(d,'Montant_HT'))}, ${e(f(d,'Statut')||'')})`).join(', ')} — celle-ci restera.`:'')
+    +(recu?`<br><br>⚠️ <strong>Le BC de cette demande a déjà été reçu.</strong> Le BC dans le Suivi BC n'est pas supprimé.`:'')
+    +`<br><br>La suppression est définitive (pièces jointes comprises). Elle reste tracée dans le Journal d'audit.`;
+  if(!await showConfirm('🗑 Supprimer cette demande de BC ?',det,'🗑 Supprimer','delete'))return;
+  try{
+    await spDelete('sites/BondeCommande','Demandes_BC',id);
+    DATA.dbc=(DATA.dbc||[]).filter(i=>i.ID!==id);
+    if(typeof closePanel==='function'&&document.getElementById('panel-title')?.textContent.includes('DBC-'+id))closePanel();
+    renderDBCTable();updateBadges();
+    toast(`✅ DBC-${id} supprimée`,'ok');
+  }catch(err){toast('🔴 Suppression impossible : '+err.message,'ko');}
 }
 
 // ── Panneau Devis ──
