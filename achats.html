@@ -8900,6 +8900,13 @@ const invaQ=v=>v==null?'—':fmtN(v,Math.abs(v-Math.round(v))<1e-9?0:2);
 const invaLib=s=>String(s&&(s.Fournisseur||s.Numero_BL||s.Title)||'?');
 const invaCode=s=>String(s&&s.Fournisseur||'').split(' · ')[0].trim();
 // Articles à compter : stock Image ≠ 0, hors pseudo-articles et articles non gérés en stock
+// Noms d'inventaire proposés par famille Image (modifiables à la préparation). Le code Image reste toujours affiché devant : « 0209 · … ».
+const INV_LIBS_DEFAUT={'0101':'Tubes Electrofresh','0102':'Tubes PVC pression','0103':'Tubes PVC BO (bi-orienté)','0104':'Tubes PVC NF 4 m','0105':'Tubes PVC assainissement CR8 / épandage',
+  '0106':'TPC, gaines et drains','0107':'Joints de piquage PVC','0108':'Tubes PEHD (barres et couronnes)','0201':'Raccords PVC à coller (coudes, tés)','0202':'Raccords PVC pression et vannes',
+  '0203':'Raccords PVC évacuation','0204':'Raccords PVC assainissement (SN8, branchements)','0205':'Fourreaux PTT / télécom','0206':'Raccords PE électrosoudables',
+  '0207':'Fonte réseau : vannes, brides, clapets','0208':'Raccords filetés et à sertir','0209':'Raccords laiton, colliers de prise, jonctions, robinets',
+  '0301':'Voirie : grilles, tampons, regards, caniveaux','0401':'Fosses, citernes, séparateurs','0501':'Plots et tampons composite','0602':'Divers chantier (Ecobox, géotextile, grillage)','0603':'Trappes','0699':'Divers'};
+const invaNomFam=code=>{const s=INVA.sess.find(x=>invaCode(x)===code);return s?String(s.Fournisseur||'').split(' · ').slice(1).join(' · '):(INV_LIBS_DEFAUT[code]||'');};
 const invaEligible=a=>!a.pseudo&&!a.horsStock&&Math.abs(a.stock)>1e-9;
 
 async function invaCharger(){
@@ -9009,13 +9016,13 @@ function invaVuePrep(){
   const G=new Map();ex.arts.filter(invaEligible).forEach(a=>{const f=a.fam||'(sans famille)';if(!G.has(f))G.set(f,[]);G.get(f).push(a);});
   const fams=[...G.entries()].sort((a,b)=>a[0].localeCompare(b[0]));
   let sav={};try{sav=JSON.parse(localStorage.getItem('inv_libs')||'{}');}catch(e){}
-  fams.forEach(([f,A])=>{if(P.lib[f]==null)P.lib[f]=sav[f]||invaSuggLib(A);});
+  fams.forEach(([f,A])=>{if(P.lib[f]==null)P.lib[f]=sav[f]||INV_LIBS_DEFAUT[f]||invaSuggLib(A);});
   const nA=fams.filter(([f])=>!P.excl.has(f)).reduce((t,[,A])=>t+A.length,0);
   return `<div class="card"><div class="card-h"><h3>🆕 Préparer l’inventaire</h3>${INVA.camp?'<button class="btn sm" id="invPrepAnn">Annuler</button>':''}</div><div class="card-b">
     <p style="margin:0 0 10px;font-size:13px">Une fiche par famille Image est créée pour le Portail Scan, avec la liste des articles qui ont du stock dans Image (stock positif ou négatif). Chacun choisit sa famille sur son appareil, et tu suis ici ce qui est fait et ce qui reste.<br><b>Renomme les familles</b> avec des mots que les gars connaissent : c’est ce qu’ils verront sur le téléphone.</p>
     <label style="font-size:13px;font-weight:600">Nom de la campagne <input id="invCampNom" value="${esc(P.camp)}" style="width:160px;margin-left:6px"></label>
     <span class="muted" style="font-size:12px;margin-left:8px">Pour un essai, prends un autre nom (ex. INV-TEST) : tu pourras supprimer la campagne ensuite.</span>
-    <div class="tblwrap" style="margin-top:10px"><table class="inv-t"><thead><tr><th></th><th>Famille</th><th>Nom affiché sur le téléphone</th><th class="r">Articles</th><th class="r">Valeur stock</th><th>Exemples</th></tr></thead><tbody>
+    <div class="tblwrap" style="margin-top:10px"><table class="inv-t"><thead><tr><th></th><th>Famille Image</th><th>Nom affiché sur le téléphone (le code Image reste devant)</th><th class="r">Articles</th><th class="r">Valeur stock</th><th>Exemples</th></tr></thead><tbody>
     ${fams.map(([f,A])=>`<tr class="${P.excl.has(f)?'off':''}"><td><input type="checkbox" data-invinc="${esc(f)}" ${P.excl.has(f)?'':'checked'}></td><td><b>${esc(f)}</b></td><td><input data-invlib="${esc(f)}" value="${esc(P.lib[f]||'')}" style="width:100%" placeholder="ex. Raccords laiton"></td><td class="r">${A.length}</td><td class="r">${fmtN(A.reduce((t,a)=>t+a.stock*invaPrix(a),0),0)} €</td><td class="muted" style="font-size:11.5px">${esc(A.slice(0,3).map(a=>a.lib).join(' · '))}</td></tr>`).join('')}
     </tbody></table></div>
     <div style="display:flex;gap:8px;align-items:center;margin-top:12px"><button class="btn primary" id="invCreer">📋 Créer les fiches (${fams.filter(([f])=>!P.excl.has(f)).length} familles, ${nA} articles)</button><span class="muted" style="font-size:12px">Compte 1 à 2 minutes : la page crée une ligne par article.</span></div>
@@ -9173,8 +9180,8 @@ async function invaExcel(){
     const rows=invaConso(),ex=RAV.exp,famLib=new Map(INVA.sess.map(s=>[invaCode(s),invaLib(s)]));
     const tri=(a,b)=>String(a.fam).localeCompare(String(b.fam))||a.ref.localeCompare(b.ref);
     const nb=v=>v==null?'':Math.round(v*1000)/1000,eu=v=>v==null?'':Math.round(v*100)/100;
-    const saisie=rows.filter(r=>r.compte!=null&&r.etat!=='rec').sort(tri).map(r=>({'Code article':r.ref,'Libellé':r.des,'Famille':r.fam,'Quantité comptée':nb(r.compte),'Stock Image':nb(r.theo),'Écart':nb(r.ecart)}));
-    const ecarts=rows.filter(r=>r.etat==='ecart'||r.etat==='nontrouve').sort((a,b)=>Math.abs(b.val||0)-Math.abs(a.val||0)).map(r=>({'Code article':r.ref,'Libellé':r.des,'Famille':r.fam,'Stock Image':nb(r.theo),'Compté':nb(r.compte),'Écart':nb(r.ecart),'PRMP':eu(r.prix),'Écart €':eu(r.val),'État':(INVA_ETATS[r.etat]||[''])[0],'Comptages':r.qui,'Remarques':r.obs}));
+    const saisie=rows.filter(r=>r.compte!=null&&r.etat!=='rec').sort(tri).map(r=>({'Code article':r.ref,'Libellé':r.des,'Famille':r.fam,'Nom famille':invaNomFam(r.fam),'Quantité comptée':nb(r.compte),'Stock Image':nb(r.theo),'Écart':nb(r.ecart)}));
+    const ecarts=rows.filter(r=>r.etat==='ecart'||r.etat==='nontrouve').sort((a,b)=>Math.abs(b.val||0)-Math.abs(a.val||0)).map(r=>({'Code article':r.ref,'Libellé':r.des,'Famille':r.fam,'Nom famille':invaNomFam(r.fam),'Stock Image':nb(r.theo),'Compté':nb(r.compte),'Écart':nb(r.ecart),'PRMP':eu(r.prix),'Écart €':eu(r.val),'État':(INVA_ETATS[r.etat]||[''])[0],'Comptages':r.qui,'Remarques':r.obs}));
     const detail=[];rows.forEach(r=>r.cpt.forEach(x=>detail.push({'Famille (fiche)':invaLib(x.sess),'Code article':r.ref,'Libellé':r.des,'Compteur':x.nom,'Quantité':nb(x.q),'Dont abîmé':nb(x.ab),'Remarque':x.remp?String(x.l.Observation||''):x.obs,'Modifié le':x.mod?new Date(x.mod).toLocaleString('fr-FR'):''})));
     detail.sort((a,b)=>a['Famille (fiche)'].localeCompare(b['Famille (fiche)'])||a['Code article'].localeCompare(b['Code article']));
     const non=rows.filter(r=>r.etat==='noncompte'||r.etat==='sansfiche'||r.etat==='rec').sort(tri).map(r=>({'Code article':r.ref,'Libellé':r.des,'Famille':r.fam,'Stock Image':nb(r.theo),'État':(INVA_ETATS[r.etat]||[''])[0]}));
@@ -9182,8 +9189,8 @@ async function invaExcel(){
     const fams=invaFamilles(rows).map(f=>({'Famille':invaLib(f.s),'État':f.s.Statut===INV_FAIT?'Terminée':(f.s.Statut==='En cours de scan'||f.noms.length)?'En cours':'Libre','Compteurs':f.noms.join(', '),'Articles':f.total,'Comptés':f.faits,'Écarts':f.ecarts,'Écart €':eu(f.val)}));
     const wb=XLSX.utils.book_new();
     const add=(nom,data,cols,vide)=>{const ws=XLSX.utils.json_to_sheet(data.length?data:[vide]);ws['!cols']=cols.map(w=>({wch:w}));XLSX.utils.book_append_sheet(wb,ws,nom);};
-    add('Saisie Image',saisie,[16,44,8,16,12,10],{'Code article':'(aucun comptage)'});
-    add('Écarts',ecarts,[16,44,8,12,10,10,10,12,16,40,40],{'Code article':'(aucun écart)'});
+    add('Saisie Image',saisie,[16,44,8,34,16,12,10],{'Code article':'(aucun comptage)'});
+    add('Écarts',ecarts,[16,44,8,34,12,10,10,10,12,16,40,40],{'Code article':'(aucun écart)'});
     add('Détail comptages',detail,[30,16,44,12,10,10,40,18],{'Famille (fiche)':'(aucun comptage)'});
     add('Pas encore comptés',non,[16,44,8,12,20],{'Code article':'(tout est compté)'});
     add('Abîmés',ab,[16,44,8,10,10,10,14,40],{'Code article':'(aucun abîmé)'});
