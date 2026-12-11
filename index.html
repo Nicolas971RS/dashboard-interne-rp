@@ -15686,7 +15686,8 @@ function parseBLPdf(rows){
   });
   if(iNum>=0){
     for(let i=iNum+1;i<Math.min(rows.length,iNum+5)&&!out.client;i++){
-      const c=rows[i].find(c=>c.x>=45&&/[A-Za-zÀ-ÿ]{2}/.test(c.s)&&!/^\d{5}\b/.test(c.s));
+      // Au moins 2 lettres, pas forcément collées : « E.D.T. » est un nom de client (sinon on prenait l'adresse)
+      const c=rows[i].find(c=>c.x>=45&&(c.s.match(/[A-Za-zÀ-ÿ]/g)||[]).length>=2&&!/^\d{5}\b/.test(c.s));
       if(c)out.client=c.s;
     }
     // Code vendeur Image : 2 chiffres dans la colonne de gauche, sous la date
