@@ -8208,7 +8208,7 @@ function openDossierBC(racine,silencieux){
     const _blRoot=d.root&&(bcId===d.root.ID||parseInt(bcId)===d.root.ID)?String(f(d.root,'N_x00b0_BL')||'').trim():'';
     const hist=parseBLHistorique(_blRoot?histoAvecBL(f(l,'BLSign_x00e9_')||'',_blRoot,ql):(f(l,'BLSign_x00e9_')||''));
     const cat=(qc===0&&ql===0)?'annule':r<=0?'solde':ql>0?'reste':'rien';
-    return`<tr data-cat="${cat}" style="${r>0?(ql>0?'background:#fffbeb':'background:#fef2f2'):''}">
+    return`<tr data-cat="${cat}" data-q="${_escD(_normTxt((f(l,'R_x00e9_f_x00e9_rence')||'')+' '+(f(l,'Produit_x002f_D_x00e9_signation')||'')))}" data-ref="${_escD(f(l,'R_x00e9_f_x00e9_rence')||'')}" data-ral="${r}" style="${r>0?(ql>0?'background:#fffbeb':'background:#fef2f2'):''}">
       <td class="mono" style="text-align:center">${_escD(f(l,'Title')||'—')}</td>
       <td class="mono">${_escD(f(l,'R_x00e9_f_x00e9_rence')||'—')}</td>
       <td style="font-size:12px">${_escD(f(l,'Produit_x002f_D_x00e9_signation')||'—')}</td>
@@ -8277,6 +8277,14 @@ function openDossierBC(racine,silencieux){
         return b('tous','Tous',lignesTri.length,'var(--navy)')+b('livre','🚚 Livraisons effectuées',n.solde+n.reste,'#15803d')+b('solde','✅ Soldées',n.solde,'#15803d')+b('ral','📦 Reste à livrer',n.reste+n.rien,'#c2410c')+b('reste','◐ Reste',n.reste,'#d97706')+b('rien','⭕ Rien livré',n.rien,'#b91c1c')+(n.annule?b('annule','❌ Annulées',n.annule,'#991b1b'):'');
       })()}</div>
     </div>
+    <div style="display:flex;align-items:center;gap:8px;background:var(--navy);border-radius:var(--radius-sm);padding:7px 10px;margin:0 0 6px">
+      <span>🔍</span>
+      <input type="text" id="dos-q" value="${_escD(_dosFiltre.racine===titreRoot?(_dosFiltre.q||''):'')}" placeholder="Référence ou désignation — plusieurs articles : sépare par ; (ex. 140885 ; vanne DN150 ; manchon 32)"
+        oninput="_dosFiltre.q=this.value;filtrerDossierBC(_dosFiltre.f,true)"
+        style="flex:1;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);border-radius:var(--radius-sm);padding:7px 12px;font-size:13px;color:#fff;font-family:var(--font-body);outline:none">
+      <button class="btn" style="height:28px;border-color:rgba(255,255,255,.3);color:rgba(255,255,255,.8);background:none;white-space:nowrap" onclick="_dosFiltre.q='';document.getElementById('dos-q').value='';filtrerDossierBC(_dosFiltre.f,true)">✕ Effacer</button>
+    </div>
+    <div id="dos-q-res" style="display:none;font-size:12.5px;margin:0 0 8px;line-height:1.7"></div>
     <div class="tc" style="margin-bottom:14px"><table style="min-width:0">
       <thead><tr>${['Ligne','Référence','Désignation','Cmd','Livré','RAL','État','Livré par BL',''].map(th).join('')}</tr></thead>
       <tbody>${rowsArt||'<tr class="empty-row"><td colspan="9">Aucune ligne article</td></tr>'}</tbody>
@@ -8298,21 +8306,43 @@ function openDossierBC(racine,silencieux){
     </table></div>`:''}
   </div>`;
   host.style.display='block';
-  if(_dosFiltre.racine!==titreRoot)_dosFiltre={racine:titreRoot,f:'tous'};
+  if(_dosFiltre.racine!==titreRoot)_dosFiltre={racine:titreRoot,f:'tous',q:''};
   filtrerDossierBC(_dosFiltre.f,true);
   const box=document.getElementById('ral-bc-suggest');if(box){box.style.display='none';}
   if(!silencieux)host.scrollIntoView({behavior:'smooth',block:'start'});
 }
 // Filtre des articles du dossier BC (Livraisons partielles) : boutons, tuiles et badges d'état
-var _dosFiltre={racine:'',f:'tous'};
+var _dosFiltre={racine:'',f:'tous',q:''};
 const _DOS_GROUPES={tous:null,livre:['solde','reste'],ral:['reste','rien'],solde:['solde'],reste:['reste'],rien:['rien'],annule:['annule']};
 function filtrerDossierBC(f,silencieux){
   const host=document.getElementById('ral-dossier');if(!host)return;
   if(!silencieux&&_dosFiltre.f===f&&f!=='tous')f='tous'; // 2e clic sur le même filtre = tout réafficher
   _dosFiltre.f=f;
   const g=_DOS_GROUPES[f]||null;
+  // Recherche : plusieurs articles séparés par ; ou retour à la ligne (une note client) ;
+  // dans un même article, tous les mots doivent figurer (réf. ou désignation, sans accents).
+  const termes=String(_dosFiltre.q||'').split(/[;\n]+/).map(t=>_normTxt(t).split(/\s+/).filter(Boolean)).filter(t=>t.length);
+  const trouve=termes.map(()=>[]);
   let vis=0,tot=0;
-  host.querySelectorAll('tr[data-cat]').forEach(tr=>{tot++;const ok=!g||g.includes(tr.dataset.cat);tr.style.display=ok?'':'none';if(ok)vis++;});
+  host.querySelectorAll('tr[data-cat]').forEach(tr=>{tot++;
+    let okQ=!termes.length;
+    termes.forEach((mots,k)=>{if(mots.every(m=>tr.dataset.q.includes(m))){okQ=true;trouve[k].push(tr);}});
+    const ok=(!g||g.includes(tr.dataset.cat))&&okQ;tr.style.display=ok?'':'none';if(ok)vis++;});
+  const res=host.querySelector('#dos-q-res');
+  if(res){
+    if(!termes.length){res.style.display='none';res.innerHTML='';}
+    else{
+      res.style.display='block';
+      res.innerHTML=termes.map((mots,k)=>{
+        const t=_escD(mots.join(' ')),l=trouve[k];
+        if(!l.length)return`<span style="color:#b91c1c;font-weight:700">❌ « ${t} » : pas sur ce BC</span> → à facturer ailleurs (autre BC, ou hors commande).`;
+        const ral=l.reduce((s,tr)=>s+Math.max(0,Number(tr.dataset.ral)||0),0);
+        const refs=l.map(tr=>tr.dataset.ref).filter(Boolean).join(', ');
+        return ral>0?`<span style="color:#15803d;font-weight:700">✅ « ${t} »</span> : <strong>${ral}</strong> encore à livrer sur ce BC${refs?' ('+_escD(refs)+')':''}`
+          :`<span style="color:#c2410c;font-weight:700">⚠️ « ${t} »</span> : sur le BC${refs?' ('+_escD(refs)+')':''} mais <strong>déjà tout livré</strong> → un nouvel envoi serait hors commande.`;
+      }).join('<br>');
+    }
+  }
   host.querySelectorAll('.dos-f').forEach(b=>{const on=b.dataset.f===f;b.style.background=on?'var(--fc)':'';b.style.color=on?'#fff':'';b.style.borderColor=on?'var(--fc)':'';});
   host.querySelectorAll('.dos-kpi').forEach(k=>{k.style.boxShadow=k.dataset.f===f?'0 0 0 2px var(--blue) inset':'';});
   const tb=host.querySelector('tr[data-cat]')?.parentElement;
