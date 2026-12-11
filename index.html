@@ -12036,6 +12036,7 @@ function openPrendreEnChargePrepLibre(sessionId){
         <input id="pl-numbl" placeholder="Ex : 820950 (BL) ou 156413 (FC)">
       </div>
       <div style="font-size:11.5px;color:var(--text-muted)">Cette préparation apparaîtra dans "Prêtes à livrer" avec ce N° BL/FC, prête pour le client.</div>
+      <div id="pl-bc-bloc" style="margin-top:10px"></div>
     </div>
     <div id="pl-bloc-exist" style="display:none">
       <div style="font-size:11.5px;color:var(--text-muted);margin-bottom:6px">BL de ce client (les plus récents d'abord). Les articles déjà livrés seront verrouillés, les articles préparés s'ajoutent au BL, qui repasse en « Prête à livrer ».</div>
@@ -12146,7 +12147,9 @@ function openPrendreEnChargePrepLibre(sessionId){
       }catch(e){console.warn('[openPrendreEnChargePrepLibre] Nb_Ecarts',e.message);toast('⚠️ Articles ajoutés, mais le compteur d\'écarts n\'a pas été mis à jour — dis au magasinier d\'utiliser « Vérifier & terminer ».','ko');}
     }
     renderPreparations();updateBadges();
-    const suffixeAjout=okNew?` + ${okNew} article(s) ajouté(s) à scanner.`:'';
+    const _bcR=parseInt(document.getElementById('pl-bc')?.value)||0;
+    if(_bcR)setTimeout(()=>openRattacherBL(targetId,_bcR),2300); // après la fermeture automatique de cette fenêtre
+    const suffixeAjout=(okNew?` + ${okNew} article(s) ajouté(s) à scanner.`:'')+(_bcR?` — 🔗 rattachement à ${f((DATA.suivi||[]).find(x=>x.ID===_bcR)||{},'Title')||'BC'} : vérifie les quantités puis valide.`:'');
     if(koNew)toast(`⚠️ ${koNew} article(s) ajouté(s) n'ont pas pu être enregistrés — ajoute-les depuis « Voir » sur le BL ${numBL}.`,'ko');
     return nonCoches.length===0
       ? `${refPrep} affecté à ${clientVal} — BL ${numBL}, visible dans "Prêtes à livrer"${suffixeAjout}`
@@ -12154,10 +12157,11 @@ function openPrendreEnChargePrepLibre(sessionId){
   });
   setTimeout(()=>{
     const clientData=Object.entries(DATA.clients||{}).map(([cid,cname])=>({id:cid,name:cname}));
-    setupAC('pl-client-search','pl-client-id','pl-client-drop',clientData,()=>setTimeout(()=>plRenderCibles(sessionId),0));
+    setupAC('pl-client-search','pl-client-id','pl-client-drop',clientData,()=>setTimeout(()=>{plRenderCibles(sessionId);plRenderBC();},0));
     setupRequiredSelect(document.getElementById('pl-vendeur'));
     const _inpC=document.getElementById('pl-client-search');
-    if(_inpC){_inpC.addEventListener('input',()=>plRenderCibles(sessionId));_inpC.addEventListener('change',()=>plRenderCibles(sessionId));}
+    if(_inpC){_inpC.addEventListener('input',()=>{plRenderCibles(sessionId);plRenderBC();});_inpC.addEventListener('change',()=>{plRenderCibles(sessionId);plRenderBC();});}
+    setTimeout(plRenderBC,50);
     // Client indiqué par le magasinier : pré-rempli, le vendeur peut le changer
     const clientPre=clientIndiquePrep(sess);
     const inpC=document.getElementById('pl-client-search');
@@ -12209,6 +12213,23 @@ function plCandidatsBL(prepId,clientTxt){
   }).sort((a,b)=>new Date(f(b,'Date_Scan')||dateCreation(b))-new Date(f(a,'Date_Scan')||dateCreation(a))).slice(0,15);
 }
 
+// Prise en charge d'une préparation : proposer les BC du client qui ont un reste à livrer.
+// Le rattachement se fait ensuite dans le formulaire « Rattacher le BL » (quantités
+// pré-remplies depuis la préparation, contrôle hors commande, 1re livraison sans -A).
+function plRenderBC(){
+  const host=document.getElementById('pl-bc-bloc');if(!host)return;
+  const client=(document.getElementById('pl-client-search')?.value||'').trim();
+  const liste=client?emBCOuverts(client):[];
+  const avant=document.getElementById('pl-bc')?.value||'';
+  if(!liste.length){host.innerHTML=client?'<div style="font-size:11.5px;color:var(--text-muted)">Aucun BC de ce client avec un reste à livrer.</div>':'';return;}
+  host.innerHTML=`<div style="border:1px solid #93c5fd;background:#eff6ff;border-radius:var(--radius-sm);padding:9px 11px">
+    <label for="pl-bc" style="font-size:12px;font-weight:700;color:#1e3a8a;text-transform:none;letter-spacing:0">🔗 Rattacher ce BL à un BC du client ?</label>
+    <select id="pl-bc" style="width:100%;margin-top:5px;border:1px solid var(--border);border-radius:var(--radius-sm);padding:7px 9px;font-size:13px">
+      <option value="">— Non, BL sans BC —</option>
+      ${liste.map(x=>`<option value="${x.bc.ID}"${String(x.bc.ID)===avant||(!avant&&liste.length===1)?' selected':''}>${_escD(f(x.bc,'Title'))} · ${fmtDate(f(x.bc,'Dateder_x00e9_ception'))}${x.bc._ProjetTitle?' · '+_escD(x.bc._ProjetTitle):''} — ${x.lignes.length} article${x.lignes.length>1?'s':''} à livrer</option>`).join('')}
+    </select>
+    <div style="font-size:11px;color:#1e3a8a;margin-top:4px">Après Valider, le formulaire de rattachement s'ouvre avec les quantités de la préparation : tu vérifies, puis tu confirmes.</div></div>`;
+}
 function plRenderCibles(prepId){
   const host=document.getElementById('pl-bl-cibles');
   if(!host||document.getElementById('pl-bloc-exist')?.style.display==='none')return;
@@ -15626,6 +15647,10 @@ function emPrefillDepuisSession(){
     const sc=Number(f(m,'Quantite_Scannee')||0),att=Number(f(m,'Quantite_Attendue')||0);
     q.value=Math.min(sc||att,parseFloat(row.dataset.ral)||0);chk.checked=true;row.style.opacity=1;n++;
   });
+  // Articles du BL / de la préparation absents du BC choisi : hors commande
+  {const lb=_lignesDuBC(_emBC?.rootId);const absent=ls.filter(x=>{const r=norm(f(x,'Reference_Article')),d=norm(f(x,'Designation'));
+     return (r||d)&&!/^fou\d/.test(r)&&!lb.some(l=>(r&&norm(f(l,'R_x00e9_f_x00e9_rence'))===r)||(!r&&d&&norm(f(l,'Produit_x002f_D_x00e9_signation'))===d));});
+   if(absent.length)zone.insertAdjacentHTML('afterbegin',`<div id="em-hors-bc" style="margin-top:8px;background:#fef2f2;border:1px solid #fca5a5;border-left:4px solid #b91c1c;border-radius:6px;padding:7px 10px;font-size:12px;color:#7f1d1d"><strong>⚠️ ${absent.length} article${absent.length>1?'s':''} de ce BL ${absent.length>1?'ne sont pas':'n’est pas'} sur ce BC</strong> :<br>${absent.map(x=>`<span class="mono">${_escD(f(x,'Reference_Article')||'—')}</span> ${_escD(f(x,'Designation')||'')} ×${Number(f(x,'Quantite_Scannee')||0)||Number(f(x,'Quantite_Attendue')||0)}`).join('<br>')}<br>Ils restent sur le BL mais ne seront pas comptés sur le BC : vérifie le BC d'origine (substitution, oubli…).</div>`);}
   zone.insertAdjacentHTML('afterbegin',`<div id="em-bc-rattache" style="margin-top:8px;background:#fff7ed;border:1px solid #fdba74;border-radius:6px;padding:7px 10px;font-size:12px;color:#9a3412">🔗 <strong>BL ${_escD(f(sess,'Numero_BL'))} déjà émis</strong> (${_escD(f(sess,'Statut')||'')}) : il sera <strong>rattaché</strong> à ce BC, sans créer de nouveau BL. ${n} article(s) repris du scan magasin — vérifie les quantités.</div>`);
 }
 // ── Lecture du PDF du BL / de la FC (édition Image) ──
@@ -15933,7 +15958,7 @@ async function emLancerSplit(sel,numero){
 // Ancien bouton « Livraison partielle » : ouvre le même formulaire, déjà rempli.
 // (L'ancien flux seul créait un BC suffixé vide → doublon avec le nouveau process.)
 // Depuis le panneau d'un BL magasin sans BC : le rattacher au reste d'un BC du client
-function openRattacherBL(sessionId){
+function openRattacherBL(sessionId,rootIdForce){
   const sess=(DATA.sessionsScan||[]).find(x=>x.ID===sessionId);
   if(!sess)return;
   try{closePanel();}catch(e){}
@@ -15945,7 +15970,7 @@ function openRattacherBL(sessionId){
     if(v&&[...v.options].some(o=>o.value===ve)){v.value=ve;v.dispatchEvent(new Event('change'));}
     document.getElementById('modal-title').textContent='🔗 Rattacher le BL '+(f(sess,'Numero_BL')||'')+' à un BC';
     const ouverts=emBCOuverts(f(sess,'Client')||'');
-    emAfficherBC(ouverts.length===1?ouverts[0].bc.ID:undefined);
+    emAfficherBC(rootIdForce||(ouverts.length===1?ouverts[0].bc.ID:undefined));
     checkEmissionDoublon();
   },120);
 }
