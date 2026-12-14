@@ -1596,11 +1596,25 @@ async function _fetchSessionsScanBrut(){
 // Lignes_Scan : Verrouille / Statut_Ligne / Created étaient absents du $select —
 // l'état 🔒 ne s'affichait donc jamais après rechargement, et « Enregistrer »
 // renvoyait Verrouille=false sur toutes les lignes (déverrouillage involontaire).
+// Plafond SharePoint : 5000 éléments max par requête, sans lien « page suivante »
+// quand $top est posé. Lignes_Scan a dépassé 5000 (déc. 2026) → les articles des
+// sessions les plus récentes n'étaient plus chargés : préparations « vides » au
+// dashboard alors que les lignes existaient. Chargement par tranches de 2000 sur ID.
 async function fetchLignesScan(){
   const base='ID,Title,Session_ScanId,Session_Scan/Id,Reference_Article,Designation,Quantite_Attendue,Quantite_Scannee';
-  const qs=sel=>`$select=${sel}&$expand=Session_Scan&$orderby=ID asc&$top=5000`;
-  try{return await spFetch('sites/BondeCommande','Lignes_Scan',qs(base+',Verrouille,Statut_Ligne,Created'));}
-  catch(e){console.warn('[Lignes_Scan] repli sans colonnes étendues —',e.message);return spFetch('sites/BondeCommande','Lignes_Scan',qs(base+',Created'));}
+  const tranches=async sel=>{
+    let all=[],lastId=0,guard=0;
+    while(guard<50){
+      const b=await spFetch('sites/BondeCommande','Lignes_Scan',`$select=${sel}&$expand=Session_Scan&$filter=ID gt ${lastId}&$orderby=ID asc&$top=2000`);
+      if(!b.length)break;
+      all=all.concat(b);lastId=b[b.length-1].ID;
+      if(b.length<2000)break;
+      guard++;
+    }
+    return all;
+  };
+  try{return await tranches(base+',Verrouille,Statut_Ligne,Created');}
+  catch(e){console.warn('[Lignes_Scan] repli sans colonnes étendues —',e.message);return tranches(base+',Created');}
 }
 
 // ═══ SHAREPOINT FETCH ═══
