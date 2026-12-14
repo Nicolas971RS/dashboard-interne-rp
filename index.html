@@ -16173,8 +16173,10 @@ function checkEmissionDoublon(){
   const warn=document.getElementById('em-doublon-warn');
   if(!num){warn.style.display='none';return;}
   const existe=(DATA.sessionsScan||[]).find(s=>String(f(s,'Numero_BL')||'').trim().toLowerCase()===num.toLowerCase());
-  if(existe&&emSessionRattachable(num)&&document.getElementById('em-bc-table')?.querySelector('.em-bc-l')){
-    warn.style.display='none';emPrefillDepuisSession();
+  if(existe&&emSessionRattachable(num)){
+    // BL déjà émis mais sans BC : ce n'est pas une erreur, on le rattache (note orange dans le bloc BC)
+    warn.style.display='none';
+    if(document.getElementById('em-bc-table')?.querySelector('.em-bc-l'))emPrefillDepuisSession();
   }else if(existe){
     warn.textContent='⚠️ Ce N° de BL existe déjà (session « '+(f(existe,'Statut')||'?')+' »).'+(emSessionRattachable(num)?' Choisis le BC du client ci-dessous pour le rattacher.':' Vérifiez avant d\'émettre.');
     warn.style.display='block';
@@ -16209,8 +16211,11 @@ async function emettreBL(){
       return `🔗 BL ${numero} rattaché — ${_emSpTxt(sp)} (${selR.lignes.length} article${selR.lignes.length>1?'s':''}). Le livré se mettra à jour depuis le scan.`;
     }
   }
+  if(existe&&!isInv&&emSessionRattachable(numero))
+    throw new Error('Le BL '+numero+' existe déjà : choisis le BC du client auquel le rattacher (liste bleue), puis coche ses articles.');
   if(existe){
-    throw new Error('Le N° de BL « '+numero+' » existe déjà (session « '+(f(existe,'Statut')||'?')+' »). Choisissez un autre numéro.');
+    const _bcL=bcLiePourBL(numero);
+    throw new Error('Le N° de BL « '+numero+' » existe déjà (session « '+(f(existe,'Statut')||'?')+' »)'+(_bcL?' et il est déjà rattaché au BC '+(f(_bcL,'Title')||'')+'.':'. Choisissez un autre numéro.'));
   }
 
   const lignesManu=isInv?[]:emCollectLignes();
