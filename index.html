@@ -3551,9 +3551,9 @@ Tél. : 0590 38 04 95 — contact@reseauxplus.com`)}</textarea></div>
 // fichier .eml « non envoyé » (X-Unsent) → double-clic = nouveau mail Outlook avec PJ.
 function _b64Lignes(b64){return b64.replace(/.{1,76}/g,'$&\r\n').replace(/\r\n$/,'');}
 function _mimeMot(t){return '=?UTF-8?B?'+btoa(unescape(encodeURIComponent(t)))+'?=';}
-function telechargerEml(objet,corpsHtml,pjs,nomFichier){
+function telechargerEml(objet,corpsHtml,pjs,nomFichier,to){
   const b='=_RP_'+Date.now().toString(36);
-  const parts=['X-Unsent: 1','To: ','Subject: '+_mimeMot(objet),'MIME-Version: 1.0',`Content-Type: multipart/mixed; boundary="${b}"`,'',
+  const parts=['X-Unsent: 1','To: '+String(to||'').replace(/[\r\n]/g,''),'Subject: '+_mimeMot(objet),'MIME-Version: 1.0',`Content-Type: multipart/mixed; boundary="${b}"`,'',
     '--'+b,'Content-Type: text/html; charset="UTF-8"','Content-Transfer-Encoding: base64','',
     _b64Lignes(btoa(unescape(encodeURIComponent('<html><body>'+corpsHtml+'</body></html>'))))];
   pjs.forEach(a=>parts.push('--'+b,`Content-Type: application/pdf; name="${_mimeMot(a.name)}"`,`Content-Disposition: attachment; filename="${_mimeMot(a.name)}"`,'Content-Transfer-Encoding: base64','',_b64Lignes(a.contentBytes)));
@@ -3577,32 +3577,35 @@ async function creerBrouillonBons(){
   const info=_mailDocs;
   const choisis=[...document.querySelectorAll('.mb-doc:checked')].map(c=>info.docs[parseInt(c.dataset.i)]);
   if(!choisis.length)throw new Error('Coche au moins un document à joindre.');
-  // Boîte déjà connue comme hors Exchange Online → directement le fichier .eml (pas de fenêtre Microsoft)
+  return await _brouillonOutlook({docs:choisis,objet:document.getElementById('mb-objet').value.trim(),
+    corps:document.getElementById('mb-corps').value,to:'',nomEml:'Mail_BL_'+String(info.racine).replace(/[^\w-]/g,'')+'.eml'});
+}
+// Brouillon Outlook (Graph) avec PJ, ou fichier .eml si la boîte est hors Exchange Online.
+// À appeler depuis le clic : la fenêtre Microsoft est ouverte avant tout await.
+async function _brouillonOutlook({docs,objet,corps,to,nomEml}){
   const sansGraph=localStorage.getItem('mail_mode_eml')==='1';
-  // Fenêtre Microsoft ouverte tout de suite, dans le clic (avant tout await)
   const tokenP=sansGraph?null:(graphTokenValide()?Promise.resolve(graphTokenValide()):ouvrirGraphAuth());
-  const objet=document.getElementById('mb-objet').value.trim();
-  const corps=document.getElementById('mb-corps').value;
+  const dest=String(to||'').split(/[;,\s]+/).map(x=>x.trim()).filter(x=>/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x));
   {
     const attachments=[];let total=0;
-    for(const d of choisis){
+    for(const d of docs){
       const buf=await _lireDoc(d);total+=buf.byteLength;
       attachments.push({'@odata.type':'#microsoft.graph.fileAttachment',name:d.nom,contentType:'application/pdf',contentBytes:_abToB64(buf)});
     }
     if(total>3*1024*1024)throw new Error('Pièces jointes trop lourdes ('+Math.round(total/1024)+' Ko) — décoche un document.');
     const html='<div style="font-family:Calibri,Arial,sans-serif;font-size:11pt">'+_escD(corps).replace(/\n/g,'<br>')+'</div>';
-    const nomEml='Mail_BL_'+String(info.racine).replace(/[^\w-]/g,'')+'.eml';
-    if(sansGraph){telechargerEml(objet,html,attachments,nomEml);_ecranEml(nomEml,attachments.length);return 'Mail préparé ('+attachments.length+' PJ) — ouvre le fichier téléchargé';}
+    const aDest=dest.length?'relis':'ajoute l\'adresse du destinataire';
+    if(sansGraph){telechargerEml(objet,html,attachments,nomEml,dest.join(', '));_ecranEml(nomEml,attachments.length);return 'Mail préparé ('+attachments.length+' PJ) — ouvre le fichier téléchargé';}
     const token=await tokenP;
     const r=await fetch('https://graph.microsoft.com/v1.0/me/messages',{method:'POST',
       headers:{'Authorization':'Bearer '+token,'Content-Type':'application/json'},
-      body:JSON.stringify({subject:objet,body:{contentType:'HTML',content:html},toRecipients:[],attachments})});
+      body:JSON.stringify({subject:objet,body:{contentType:'HTML',content:html},toRecipients:dest.map(a=>({emailAddress:{address:a}})),attachments})});
     if(!r.ok){
       const t=await r.text().catch(()=>'');
       if(/MailboxNotEnabledForRESTAPI|MailboxNotSupportedForRESTAPI/.test(t)){
         // Boîte mail hors Exchange Online : on bascule sur le fichier .eml (et on s'en souvient sur ce PC)
         try{localStorage.setItem('mail_mode_eml','1');}catch(e){}
-        telechargerEml(objet,html,attachments,nomEml);_ecranEml(nomEml,attachments.length);
+        telechargerEml(objet,html,attachments,nomEml,dest.join(', '));_ecranEml(nomEml,attachments.length);
         return 'Ta boîte mail n\'est pas dans Outlook en ligne — mail préparé en fichier ('+attachments.length+' PJ)';
       }
       if(r.status===401||r.status===403){sessionStorage.removeItem('graph_mail_token');preparerGraphPkce();throw new Error('Outlook a refusé l\'accès ('+r.status+') — l\'autorisation Mail.ReadWrite est-elle ajoutée dans Azure ?');}
@@ -3612,12 +3615,130 @@ async function creerBrouillonBons(){
     // Ouverture directe si le navigateur l'autorise, sinon bouton (après la fermeture de ce modal)
     const w=m.webLink?window.open(m.webLink,'_blank'):null;
     if(!w&&m.webLink)setTimeout(()=>{
-      openModal('✅ Brouillon Outlook créé',`<div style="font-size:13px;margin-bottom:12px">Le brouillon est dans ton dossier <strong>Brouillons</strong> avec ${attachments.length} pièce(s) jointe(s). Ajoute l'adresse du destinataire et envoie.</div>
+      openModal('✅ Brouillon Outlook créé',`<div style="font-size:13px;margin-bottom:12px">Le brouillon est dans ton dossier <strong>Brouillons</strong> avec ${attachments.length} pièce(s) jointe(s). ${dest.length?'Relis':'Ajoute l\'adresse du destinataire'} et envoie.</div>
         <a href="${_escD(m.webLink)}" target="_blank" rel="noopener" class="btn navy" style="display:inline-flex;align-items:center;height:34px;text-decoration:none" onclick="setTimeout(closeModal,300)">📨 Ouvrir le brouillon dans Outlook</a>`,null);
       const b=document.getElementById('modal-submit');if(b)b.style.display='none';
     },1900);
-    return `Brouillon créé avec ${attachments.length} PJ — ajoute l'adresse du destinataire dans Outlook et envoie`;
+    return `Brouillon créé avec ${attachments.length} PJ — ${aDest} dans Outlook et envoie`;
   }
+}
+
+// ═══ BPCE FACTOR — facture > 7 000 € : BL tamponné « reçu conforme » à obtenir du client ═══
+// Exigence de l'affacturage : toute facture au-delà du seuil doit être accompagnée du BL
+// portant le tampon du client et la mention « reçu conforme » (date + signature).
+const FACTOR_SEUIL_TTC=7000;   // seuil BPCE, comparé au TTC
+const FACTOR_TVA=0.085;        // TVA Guadeloupe — montant BC stocké en HT
+// Clients concernés : liste à fournir par Monique. Tant qu'elle est vide, TOUS les clients sont concernés.
+// Format : noms tels qu'ils apparaissent dans le dashboard, ex. ['AQUA TP','GETELEC TP SAINT MARTIN']
+const FACTOR_CLIENTS=[];
+function factorTTC(item){return montantBC(item)*(1+FACTOR_TVA);}
+function factorConcerne(item){
+  if(!item)return false;
+  if(!String(f(item,nFCKey())||'').trim())return false;
+  if(factorTTC(item)<=FACTOR_SEUIL_TTC)return false;
+  if(!FACTOR_CLIENTS.length)return true;
+  const c=normNom(getClient(item));
+  return FACTOR_CLIENTS.some(x=>{const n=normNom(x);return n&&(c===n||c.includes(n));});
+}
+function _factorBLs(item){
+  return [...new Set(String(f(item,'N_x00b0_BL')||'').split(/[^0-9A-Za-z-]+/).map(x=>x.trim()).filter(x=>/^\d{5,}$/.test(x)))];
+}
+// BL signé de chaque BL du BC : livraison du dashboard (pièces jointes + BL_Signés), sinon BL_Signés seul
+async function _factorDocs(item){
+  const docs=[],manquants=[];
+  for(const bl of _factorBLs(item)){
+    let trouves=[];
+    const sess=findSessionByBL(bl);
+    if(sess){try{trouves=(await _docsLivraison(sess.ID)).docs.filter(d=>d.ordre===0);}catch(e){console.warn('[factor]',e.message);}}
+    if(!trouves.length){
+      const nom='RXP'+bl+'.pdf';
+      for(const bib of['Shared Documents','Documents partages','Documents partagés']){
+        const rel=`/sites/RseauxPlus/${bib}/BL_Signés/${nom}`;
+        try{
+          const r=await fetch(`${C.spRoot}/sites/RseauxPlus/_api/web/GetFileByServerRelativeUrl(@u)?@u='${encodeURIComponent(rel)}'`,{headers:{'Authorization':`Bearer ${getToken()}`,'Accept':'application/json;odata=nometadata'}});
+          if(r.ok){trouves=[{src:'bib',rel,nom,lib:'BL '+bl+' signé (BL_Signés)',ordre:0}];break;}
+        }catch(e){}
+      }
+    }
+    if(trouves.length)trouves.forEach(d=>docs.push({...d,lib:d.lib.includes(bl)?d.lib:'BL '+bl+' — '+d.lib}));
+    else manquants.push(bl);
+  }
+  return {docs,manquants};
+}
+// Bloc permanent dans le panneau du BC
+function factorBlocHtml(item){
+  if(!factorConcerne(item))return'';
+  return`<div style="background:#fff7ed;border:1px solid #fdba74;border-left:4px solid #c2410c;border-radius:var(--radius-sm);padding:9px 12px;margin-bottom:10px;font-size:12.5px;color:#7c2d12;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+    <span style="flex:1;min-width:220px">🏦 <strong>BPCE Factor</strong> — facture ${_escD(f(item,nFCKey()))} &gt; ${FACTOR_SEUIL_TTC.toLocaleString('fr-FR')} € TTC (≈ ${fmtMoney(factorTTC(item))}) : le BL doit revenir <strong>tamponné et signé « reçu conforme »</strong> par le client.</span>
+    <button class="btn" style="height:28px;font-size:12px;background:#c2410c;color:#fff;border-color:#c2410c;font-weight:700" onclick="openMailFactor(${item.ID})">✉️ Demander le BL tamponné</button>
+  </div>`;
+}
+// Appelé juste après l'enregistrement d'un N° FC
+function factorApresFC(id,delai){
+  const item=(DATA.suivi||[]).find(i=>i.ID===id);
+  if(!factorConcerne(item))return;
+  setTimeout(()=>{
+    const numBC=f(item,'Title')||('BC-'+id);
+    openModal('🏦 Facture > 7 000 € — BPCE Factor',`
+      <div style="font-size:13px;line-height:1.6;margin-bottom:12px">
+        La facture <strong class="mono">${_escD(f(item,nFCKey()))}</strong> (${_escD(numBC)} · ${_escD(getClient(item))}) fait <strong>≈ ${fmtMoney(factorTTC(item))} TTC</strong>.<br>
+        BPCE Factor exige le <strong>BL tamponné et signé « reçu conforme »</strong> par le client.
+      </div>
+      <button class="btn" style="height:36px;font-size:13px;background:#c2410c;color:#fff;border-color:#c2410c;font-weight:700;margin-bottom:10px" onclick="openMailFactor(${id})">✉️ Préparer le mail au client</button>
+      <div style="font-size:12px;color:var(--text-muted)">Plus tard ? Le bouton reste dans le panneau du BC (« ✉️ Demander le BL tamponné »).</div>`,null);
+    const b=document.getElementById('modal-submit');if(b)b.style.display='none';
+  },delai);
+}
+var _factorInfo=null;
+async function openMailFactor(id){
+  const item=(DATA.suivi||[]).find(i=>i.ID===id);
+  if(!item){toast('🔴 BC introuvable — actualise.','ko');return;}
+  openModal('✉️ Demande de BL tamponné — BPCE Factor','<div class="pspin">⏳ Recherche du BL signé…</div>',null);
+  const btn0=document.getElementById('modal-submit');if(btn0)btn0.style.display='none';
+  preparerGraphPkce();
+  let info;
+  try{info=await _factorDocs(item);}catch(e){document.getElementById('modal-body').innerHTML='🔴 '+_escD(e.message)+'<div class="modal-msg" id="modal-msg"></div>';return;}
+  _factorInfo=info;
+  const e=v=>_escD(String(v==null?'':v));
+  const client=getClient(item),fc=f(item,nFCKey())||'',bls=_factorBLs(item);
+  const blTxt=bls.length>1?'les BL n° '+bls.join(', '):'le BL n° '+(bls[0]||'—');
+  const vend=sessionStorage.getItem('user_name')||vendeurConnecte()||'';
+  document.getElementById('modal-body').innerHTML=`
+    <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:8px">${e(f(item,'Title')||'BC-'+id)} · ${e(client)} · facture <strong class="mono">${e(fc)}</strong> · ≈ ${fmtMoney(factorTTC(item))} TTC</div>
+    ${info.docs.length?`<div style="border:1px solid var(--border);border-radius:var(--radius-sm);padding:6px 10px;margin-bottom:8px">
+      ${info.docs.map((d,i)=>`<label style="display:flex;gap:8px;align-items:center;padding:4px 0;font-size:12.5px;cursor:pointer;text-transform:none;letter-spacing:0;color:var(--text-primary)"><input type="checkbox" class="mf-doc" data-i="${i}" checked style="width:16px;height:16px"> 📎 ${e(d.lib)}</label>`).join('')}
+    </div>`:''}
+    ${info.manquants.length?`<div style="background:#fff7ed;border:1px solid #fdba74;border-radius:var(--radius-sm);padding:7px 10px;margin-bottom:8px;font-size:12px;color:#9a3412">⚠️ BL signé introuvable pour : <strong>${info.manquants.map(e).join(', ')}</strong> — joins-le à la main dans Outlook.</div>`:''}
+    <div class="mf"><label>À (adresse du client)</label><input id="mf-to" type="email" value="${e(f(item,'Email_Client')||'')}" placeholder="client@exemple.com"></div>
+    <div class="mf"><label>Objet</label><input id="mf-objet" value="${e('Réseaux Plus — '+(bls.length>1?'BL n° '+bls.join(', '):'BL n° '+(bls[0]||''))+' — Retour tamponné et signé « reçu conforme »'+(client?' — '+client:''))}"></div>
+    <div class="mf"><label>Message (modifiable ensuite dans Outlook)</label><textarea id="mf-corps" rows="12">${e(
+`Bonjour,
+
+Dans le cadre de notre contrat d'affacturage avec BPCE Factor, toute facture d'un montant supérieur à ${FACTOR_SEUIL_TTC.toLocaleString('fr-FR')} € doit être accompagnée du bon de livraison correspondant, portant :
+- le tampon de votre société ;
+- la mention « reçu conforme », avec date et signature.
+
+Pourriez-vous nous retourner ${blTxt}${fc?' (facture n° '+fc+')':''}, ci-joint, complété de ces éléments ? Un scan ou une photo lisible envoyé par retour de mail suffit.
+
+Ce document nous est nécessaire pour finaliser la facturation.
+
+Merci d'avance pour votre retour.
+
+Cordialement,
+
+${vend}
+Réseaux Plus Guadeloupe
+Tél. : 0590 38 04 95 — contact@reseauxplus.com`)}</textarea></div>
+    <div style="font-size:11.5px;color:var(--text-muted)">L'adresse est celle de l'expéditeur du BC : vérifie-la. Le brouillon s'ouvre dans <strong>ta</strong> boîte Outlook, prêt à envoyer.</div>
+    <div class="modal-msg" id="modal-msg"></div>`;
+  const btn=document.getElementById('modal-submit');
+  if(btn){btn.style.display='';btn.disabled=false;btn.textContent='✉️ Créer le brouillon Outlook';}
+  _onSubmit=async()=>{
+    const choisis=[...document.querySelectorAll('.mf-doc:checked')].map(c=>_factorInfo.docs[parseInt(c.dataset.i)]);
+    return await _brouillonOutlook({docs:choisis,objet:document.getElementById('mf-objet').value.trim(),
+      corps:document.getElementById('mf-corps').value,to:document.getElementById('mf-to').value,
+      nomEml:'Mail_Factor_'+String(fc||id).replace(/[^\w-]/g,'')+'.eml'});
+  };
 }
 // Place le BL signé de la livraison dans le champ « BL signé — fichier » de la demande BC
 async function dbcChargerBLSigne(numBL){
@@ -4032,6 +4153,7 @@ async function facturerInline(id,prefix='fc-inline-'){
     const num=idx!==-1?(f(DATA.suivi[idx],'Title')||('BC-'+id)):('BC-'+id);
     if(idx!==-1)Object.assign(DATA.suivi[idx],body);
     toast(`✅ ${num} — facture ${fc} enregistrée`);
+    factorApresFC(id,400);
     // Enchaînement clavier : on saute directement au BL suivant.
     // Repéré AVANT le re-rendu, qui détruit les lignes du bandeau.
     const tr=inp.closest('tr');
@@ -11817,6 +11939,7 @@ async function openFacturerModal(id,numBC,client){
     const idx=DATA.suivi.findIndex(i=>i.ID===id);
     if(idx!==-1)Object.assign(DATA.suivi[idx],body);
     renderAll();updateBadges();
+    factorApresFC(id,1900);
     return `${numBC} — facture ${fc} enregistrée (entièrement facturé)`;
   });
 }
@@ -16998,7 +17121,7 @@ async function openBCPanel(id){
     // Lignes déjà en cache
     const lignes=(DATA.lignes||[]).filter(l=>l.BCId===id||parseInt(l.BCId)===id);
 
-    let html=`${blocCadrePanel(item)}
+    let html=`${blocCadrePanel(item)}${factorBlocHtml(item)}
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:0">
         <div class="pf"><div class="pf-lbl">N° BC</div><div class="pf-val mono" style="font-size:15px;font-weight:800;color:var(--navy);display:flex;align-items:center;gap:8px">${numBC}<button onclick="navigator.clipboard.writeText('${numBC}').then(()=>{this.textContent='✅';setTimeout(()=>this.textContent='📋',1200)})" title="Copier le N° BC" style="background:none;border:1px solid var(--border);border-radius:4px;padding:2px 7px;font-size:11px;cursor:pointer;color:var(--text-muted)">📋</button></div></div>
         <div class="pf"><div class="pf-lbl">Statut</div><div class="pf-val">${bStatut(s)}</div></div>
