@@ -8240,7 +8240,7 @@ function openDossierBC(racine,silencieux){
     const det=ls.map(l=>`${f(l,'R_x00e9_f_x00e9_rence')||f(l,'Produit_x002f_D_x00e9_signation')||'?'} ${num(l,'Quantit_x00e9_livr_x00e9_e')}/${num(l,'Quantit_x00e9_command_x00e9_e')}`).join(', ');
     return`<tr style="cursor:pointer" onclick="openBCPanel(${b.ID})">
       <td class="ref" style="color:var(--blue)">${_escD(f(b,'Title'))}</td>
-      <td>${f(b,'N_x00b0_BL')?blLien(f(b,'N_x00b0_BL')):'<span style="color:var(--text-muted)">pas de BL</span>'}</td>
+      <td>${f(b,'N_x00b0_BL')?blLien(f(b,'N_x00b0_BL')):`<span style="color:var(--text-muted)">pas de BL</span>${!ls.length?` <button class="btn" style="height:24px;font-size:11px;margin-left:6px;background:#2563eb;color:#fff;border-color:#2563eb" onclick="event.stopPropagation();openCompleterPartiel(${b.ID})">🔗 Compléter</button>`:''}`}</td>
       <td class="mono" style="font-size:12px">${dh(f(b,'Created'))}</td>
       <td style="font-size:12px">${det?_escD(det):'<span style="color:var(--text-muted)">aucune ligne</span>'}${_dbl.length?`<div style="margin-top:4px"><button class="btn" style="height:24px;font-size:11px;color:#b45309;border-color:#fcd34d" onclick="event.stopPropagation();nettoyerDoublonsBC(${b.ID})">🧹 Supprimer ${_dbl.length} ligne${_dbl.length>1?'s':''} en double</button></div>`:''}</td>
     </tr>`;}).join('');
@@ -10033,7 +10033,14 @@ function openSessionPanel(id){
       <button class="btn" style="height:28px;font-size:11.5px" onclick="closePanel();openBCPanel(${_bcDuBL.ID})">Voir BC</button></span>
     </div>`+_blocDBC;
   }
-  if(!_bcDuBL&&_numS&&!_numS.startsWith('PREP-')&&_normTxt(f(s,'Type_Operation'))==='livraison client'){
+  const _jobBL=!_bcDuBL&&_numS?emJobPourBL(_numS):null;
+  if(_jobBL){
+    _blocDBC=`<div style="background:#fff7ed;border:1px solid #fdba74;border-left:4px solid #c2410c;border-radius:var(--radius-sm);padding:9px 12px;margin-bottom:12px;font-size:12.5px;color:#7c2d12;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap">
+      <span>⏳ <strong>Rattachement en cours</strong> au BC <strong>${_escD(_jobBL.parent||bcRacine(_jobBL.attendu))}</strong> : le BC partiel créé par le flux n'a pas encore reçu ce BL (${_jobBL.lignes.length} article${_jobBL.lignes.length>1?'s':''}).</span>
+      <button class="btn" style="height:28px;font-size:11.5px;background:#c2410c;color:#fff;border-color:#c2410c" onclick="emTerminerRattachement('${_escD(_numS)}',this)">🔄 Terminer le rattachement</button>
+    </div>`;
+  }
+  else if(!_bcDuBL&&_numS&&!_numS.startsWith('PREP-')&&_normTxt(f(s,'Type_Operation'))==='livraison client'){
     const _ouv=emBCOuverts(f(s,'Client')||'');
     if(_ouv.length)_blocDBC=`<div style="background:#eff6ff;border:1px solid #93c5fd;border-left:4px solid #2563eb;border-radius:var(--radius-sm);padding:9px 12px;margin-bottom:12px;font-size:12.5px;color:#1e3a8a;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap">
       <span>🔗 Ce client a un reste à livrer sur <strong>${_ouv.map(x=>_escD(f(x.bc,'Title'))).join(', ')}</strong>. Ce BL en fait partie ?</span>
@@ -15906,7 +15913,7 @@ function emFinaliserSplit(job){
   _emSplitEnCours.set(job.attendu,p);
   return p;
 }
-async function _emFinaliserSplit(job){
+async function _emFinaliserSplit(job,large){
   const items=await spFetch('sites/RseauxPlus','Suivi_BC',`$select=ID,Title,N_x00b0_BL&$filter=Title eq '${job.attendu.replace(/'/g,"''")}'&$top=5`);
   let it=items&&items.find(x=>!f(x,'N_x00b0_BL')||String(f(x,'N_x00b0_BL')).trim()===String(job.numero));
   // Le flux ne suffixe pas toujours en « -A » : vu le 14/12, 1072252-A-A → 1072252-A-A-B puis -C.
@@ -15917,7 +15924,10 @@ async function _emFinaliserSplit(job){
     const cands=await spFetch('sites/RseauxPlus','Suivi_BC',`$select=ID,Title,N_x00b0_BL,Created&$filter=startswith(Title,'${(parent+'-').replace(/'/g,"''")}')&$top=200`);
     const re=new RegExp('^'+parent.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'-[A-Z]$');
     it=(cands||[]).filter(x=>re.test(String(f(x,'Title')||'').trim())&&!String(f(x,'N_x00b0_BL')||'').trim()&&new Date(f(x,'Created')||0).getTime()>=job.t-120000)
-      .sort((a,b)=>new Date(f(a,'Created'))-new Date(f(b,'Created')))[0];
+      .sort((a,b)=>new Date(f(a,'Created'))-new Date(f(b,'Created')))[0]
+      // Reprise à la main (bouton) : le flux a pu mettre plus de 2 min → le plus récent BC partiel vide du parent
+      ||(large?(cands||[]).filter(x=>re.test(String(f(x,'Title')||'').trim())&&!String(f(x,'N_x00b0_BL')||'').trim())
+        .sort((a,b)=>new Date(f(b,'Created'))-new Date(f(a,'Created')))[0]:null);
     if(it)job.attendu=String(f(it,'Title')).trim();
   }
   if(!it)return false;
@@ -15932,6 +15942,62 @@ async function _emFinaliserSplit(job){
     }
   }
   return true;
+}
+// Rattachement resté en attente (BC partiel créé par le flux mais sans BL) : reprise à la main
+const emJobPourBL=num=>_emSplitsLire().find(j=>String(j.numero)===String(num||'').trim())||null;
+async function emTerminerRattachement(num,btn){
+  const job=emJobPourBL(num);if(!job){toast('Aucun rattachement en attente pour '+num,'ko');return;}
+  try{
+    const a0=job.attendu;
+    if(await _emFinaliserSplit(job,true)){
+      _emSplitsEcrire(_emSplitsLire().filter(j=>j.attendu!==a0&&String(j.numero)!==String(num)));
+      toast(`🔗 BL ${num} inscrit sur ${job.attendu} avec ${job.lignes.length} article(s)`);
+      try{closePanel();}catch(e){}
+      setTimeout(()=>loadAll(),800);
+    }else toast(`⏳ Le flux n'a pas encore créé le BC partiel de ${job.parent||a0} — réessaie dans une minute, ou complète le BC partiel vide depuis le dossier.`,'ko');
+  }catch(e){toast('🔴 '+e.message,'ko');}
+}
+// Compléter à la main un BC partiel vide (pas de BL, aucune ligne) depuis le dossier du BC
+function openCompleterPartiel(bcId){
+  const b=(DATA.suivi||[]).find(x=>x.ID===bcId);if(!b)return;
+  const titre=String(f(b,'Title')||'').trim(),racine=bcRacine(titre);
+  const root=(DATA.suivi||[]).find(x=>String(f(x,'Title')||'').trim()===racine)||b;
+  const client=getClient(root);
+  const jobs=_emSplitsLire();
+  const sess=(DATA.sessionsScan||[]).filter(s=>{const n=String(f(s,'Numero_BL')||'').trim();
+      return n&&!n.startsWith('PREP-')&&_normTxt(f(s,'Type_Operation'))==='livraison client'&&_normTxt(f(s,'Client'))===_normTxt(client)&&!bcLiePourBL(n);})
+    .sort((x,y)=>new Date(f(y,'Date_Emission')||0)-new Date(f(x,'Date_Emission')||0)).slice(0,15);
+  openModal('🔗 Compléter '+titre,`
+    <div style="font-size:12.5px;color:var(--text-secondary);margin-bottom:10px">Ce BC partiel a été créé sans BL ni articles. Choisis le BL qu'il doit porter : ses articles (ceux du BC d'origine ${_escD(racine)}) y seront inscrits.</div>
+    <div style="border:1px solid var(--border);border-radius:var(--radius-sm);max-height:260px;overflow:auto">
+      ${sess.map((s,k)=>{const n=String(f(s,'Numero_BL')).trim(),j=jobs.find(x=>String(x.numero)===n);
+        return`<label style="display:flex;gap:8px;align-items:center;padding:7px 10px;border-top:${k?'1px solid var(--border)':'none'};cursor:pointer;font-size:12.5px;text-transform:none;letter-spacing:0">
+        <input type="radio" name="cp-bl" value="${_escD(n)}" ${k===0||j?'checked':''}><span class="mono" style="font-weight:700">${_escD(n)}</span>
+        <span style="color:var(--text-muted)">${fmtDate(f(s,'Date_Emission'))} · ${lignesDeSession(s.ID).length} article(s) · ${_escD(f(s,'Statut')||'')}</span>
+        ${j?'<span class="ctag" style="background:#fff7ed;color:#9a3412">⏳ rattachement en attente</span>':''}</label>`;}).join('')||'<div style="padding:10px;font-size:12.5px;color:var(--text-muted)">Aucun BL de '+_escD(client)+' sans BC.</div>'}
+    </div>`,async()=>{
+      const num=document.querySelector('input[name="cp-bl"]:checked')?.value;
+      if(!num)throw new Error('Choisis un BL.');
+      if(bcLiePourBL(num))throw new Error('Le BL '+num+' est déjà sur le BC '+f(bcLiePourBL(num),'Title')+'.');
+      const j=jobs.find(x=>String(x.numero)===num);
+      let lignes=j?j.lignes:null;
+      if(!lignes){
+        const s=sess.find(x=>String(f(x,'Numero_BL')).trim()===num);
+        const lr=_lignesDuBC(root.ID),norm=v=>String(v||'').trim().toLowerCase();
+        lignes=lignesDeSession(s.ID).map(x=>{
+          const l=lr.find(y=>norm(f(y,'R_x00e9_f_x00e9_rence'))===norm(f(x,'Reference_Article')));
+          const q=Number(f(x,'Quantite_Scannee')||0)||Number(f(x,'Quantite_Attendue')||0);
+          return l&&q>0?{ref:f(l,'R_x00e9_f_x00e9_rence'),design:f(l,'Produit_x002f_D_x00e9_signation'),qte:q,unite:f(l,'Unit_x00e9_')||'',chantier:f(l,'Chantier')||''}:null;
+        }).filter(Boolean);
+        if(!lignes.length)throw new Error('Aucun article de ce BL n’est sur le BC '+racine+'.');
+      }
+      await spPatch('sites/RseauxPlus','Suivi_BC',bcId,{N_x00b0_BL:num});b.N_x00b0_BL=num;
+      if(!_lignesDuBC(bcId).length){let n=0;for(const l of lignes){n++;
+        await spPost('sites/RseauxPlus','Lignes_BC',{Title:String(n),BCId:bcId,R_x00e9_f_x00e9_rence:l.ref,Produit_x002f_D_x00e9_signation:l.design,
+          Quantit_x00e9_command_x00e9_e:l.qte,Quantit_x00e9_livr_x00e9_e:0,Unit_x00e9_:l.unite||'',Chantier:l.chantier||''});}}
+      _emSplitsEcrire(_emSplitsLire().filter(x=>String(x.numero)!==num));
+      return `${titre} complété : BL ${num}, ${lignes.length} article(s). Le livré se mettra à jour depuis le scan.`;
+    });
 }
 async function emReprendreSplits(){
   const a=_emSplitsLire();if(!a.length)return;
@@ -15970,7 +16036,7 @@ async function emLancerSplit(sel,numero){
   _emSplitsEcrire([..._emSplitsLire().filter(j=>j.attendu!==job.attendu),job]);
   await triggerPAFlow('livraisonPartielle',ch.dernier.ID);
   (async()=>{
-    for(const w of[3000,5000,8000,12000,20000]){
+    for(const w of[3000,5000,8000,12000,20000,30000,45000]){ // le flux peut mettre ~2 min
       await new Promise(r=>setTimeout(r,w));
       try{const _a0=job.attendu;if(await emFinaliserSplit(job)){_emSplitsEcrire(_emSplitsLire().filter(j=>j.attendu!==_a0&&j.numero!==numero));toast(`🔀 ${job.attendu} créé avec le BL ${numero}`);setTimeout(()=>loadAll(),1500);return;}}catch(e){}
     }
