@@ -10024,6 +10024,15 @@ function openSessionPanel(id){
       <button class="btn" data-label="1" style="height:28px;font-size:11.5px;background:var(--green);color:#fff;border-color:var(--green)" onclick="dbcDepuisSession(${id})">🆕 Demande BC depuis ce BL</button>
     </div>`;
   }
+  // BL déjà porté par un BC : le dire (avant, rien ne s'affichait → « je ne peux plus le rattacher »)
+  if(_bcDuBL){
+    const _tB=String(f(_bcDuBL,'Title')||'').trim(),_rB=bcRacine(_tB);
+    _blocDBC=`<div style="background:#f0fdf4;border:1px solid #86efac;border-left:4px solid #15803d;border-radius:var(--radius-sm);padding:9px 12px;margin-bottom:12px;font-size:12.5px;color:#14532d;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap">
+      <span>🔗 BL rattaché au BC <strong>${_escD(_tB)}</strong>${_rB!==_tB?` (BC d'origine <strong>${_escD(_rB)}</strong>)`:''}${getClient(_bcDuBL)&&getClient(_bcDuBL)!=='—'?' · '+_escD(getClient(_bcDuBL)):''}.</span>
+      <span style="display:flex;gap:6px"><button class="btn" style="height:28px;font-size:11.5px" onclick="closePanel();showTab('ral',document.querySelectorAll('.tabs .tab')[2]);renderRALTable();setTimeout(()=>openDossierBC('${_escD(_rB).replace(/'/g,"\\'")}'),300)">📋 Voir le dossier</button>
+      <button class="btn" style="height:28px;font-size:11.5px" onclick="closePanel();openBCPanel(${_bcDuBL.ID})">Voir BC</button></span>
+    </div>`+_blocDBC;
+  }
   if(!_bcDuBL&&_numS&&!_numS.startsWith('PREP-')&&_normTxt(f(s,'Type_Operation'))==='livraison client'){
     const _ouv=emBCOuverts(f(s,'Client')||'');
     if(_ouv.length)_blocDBC=`<div style="background:#eff6ff;border:1px solid #93c5fd;border-left:4px solid #2563eb;border-radius:var(--radius-sm);padding:9px 12px;margin-bottom:12px;font-size:12.5px;color:#1e3a8a;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap">
@@ -15899,7 +15908,18 @@ function emFinaliserSplit(job){
 }
 async function _emFinaliserSplit(job){
   const items=await spFetch('sites/RseauxPlus','Suivi_BC',`$select=ID,Title,N_x00b0_BL&$filter=Title eq '${job.attendu.replace(/'/g,"''")}'&$top=5`);
-  const it=items&&items[0];
+  let it=items&&items.find(x=>!f(x,'N_x00b0_BL')||String(f(x,'N_x00b0_BL')).trim()===String(job.numero));
+  // Le flux ne suffixe pas toujours en « -A » : vu le 14/12, 1072252-A-A → 1072252-A-A-B puis -C.
+  // Sans ça, le BL et les articles n'étaient jamais posés (BC partiel vide « pas de BL »).
+  // On prend alors le BC créé par le flux juste après la demande : même parent + une lettre, sans BL.
+  if(!it){
+    const parent=job.parent||String(job.attendu).replace(/-A$/,'');
+    const cands=await spFetch('sites/RseauxPlus','Suivi_BC',`$select=ID,Title,N_x00b0_BL,Created&$filter=startswith(Title,'${(parent+'-').replace(/'/g,"''")}')&$top=200`);
+    const re=new RegExp('^'+parent.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'-[A-Z]$');
+    it=(cands||[]).filter(x=>re.test(String(f(x,'Title')||'').trim())&&!String(f(x,'N_x00b0_BL')||'').trim()&&new Date(f(x,'Created')||0).getTime()>=job.t-120000)
+      .sort((a,b)=>new Date(f(a,'Created'))-new Date(f(b,'Created')))[0];
+    if(it)job.attendu=String(f(it,'Title')).trim();
+  }
   if(!it)return false;
   if(!f(it,'N_x00b0_BL'))await spPatch('sites/RseauxPlus','Suivi_BC',it.ID,{N_x00b0_BL:job.numero});
   const deja=await spFetch('sites/RseauxPlus','Lignes_BC',`$select=ID&$filter=BCId eq ${it.ID}&$top=200`);
@@ -15946,13 +15966,13 @@ async function emLancerSplit(sel,numero){
   }
   const ch=emDernierDeChaine(sel.rootId);
   if(!ch)throw new Error('BC d\'origine introuvable.');
-  const job={attendu:ch.attendu,numero,lignes:sel.lignes,t:Date.now()};
+  const job={attendu:ch.attendu,parent:String(f(ch.dernier,'Title')||'').trim(),numero,lignes:sel.lignes,t:Date.now()};
   _emSplitsEcrire([..._emSplitsLire().filter(j=>j.attendu!==job.attendu),job]);
   await triggerPAFlow('livraisonPartielle',ch.dernier.ID);
   (async()=>{
     for(const w of[3000,5000,8000,12000,20000]){
       await new Promise(r=>setTimeout(r,w));
-      try{if(await emFinaliserSplit(job)){_emSplitsEcrire(_emSplitsLire().filter(j=>j.attendu!==job.attendu));toast(`🔀 ${job.attendu} créé avec le BL ${numero}`);setTimeout(()=>loadAll(),1500);return;}}catch(e){}
+      try{const _a0=job.attendu;if(await emFinaliserSplit(job)){_emSplitsEcrire(_emSplitsLire().filter(j=>j.attendu!==_a0&&j.numero!==numero));toast(`🔀 ${job.attendu} créé avec le BL ${numero}`);setTimeout(()=>loadAll(),1500);return;}}catch(e){}
     }
     toast(`⏳ ${job.attendu} pas encore créé par le flux — il sera complété automatiquement au prochain chargement`,'ko');
   })();
