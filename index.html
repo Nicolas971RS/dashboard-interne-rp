@@ -8230,7 +8230,7 @@ function openDossierBC(racine,silencieux){
       <td>${s?_escD(f(s,'Magasinier')||'—'):'—'}</td>
       <td>${s?statutVisuel(s).tag:'<span style="font-size:11px;color:var(--text-muted)">pas de session scan</span>'}</td>
       <td style="font-size:12px">${L.art.length?_escD(L.art.join(', ')):'—'}</td>
-      <td style="font-size:11.5px;color:var(--text-muted)">${[...L.src].map(_escD).join(', ')||'saisie'}</td>
+      <td style="font-size:11.5px;color:var(--text-muted)">${[...L.src].map(_escD).join(', ')||'saisie'}${!L.src.size&&String(L.bl)!==String(f(d.root||{},'N_x00b0_BL')||'').trim()?` <button class="btn" style="height:22px;font-size:10.5px;margin-left:6px;color:#b91c1c;border-color:#fca5a5" title="Ce BL a été compté sur ce BC par erreur : retirer ses quantités du livré" onclick="retirerBLduDossier('${_escD(titreRoot).replace(/'/g,"\\'")}','${_escD(L.bl)}')">✕ Retirer du BC</button>`:''}</td>
     </tr>`;}).join('');
 
   const partiels=d.bcs.filter(b=>b!==d.root);
@@ -8312,6 +8312,32 @@ function openDossierBC(racine,silencieux){
   filtrerDossierBC(_dosFiltre.f,true);
   const box=document.getElementById('ral-bc-suggest');if(box){box.style.display='none';}
   if(!silencieux)host.scrollIntoView({behavior:'smooth',block:'start'});
+}
+// Retirer d'un BC un BL compté par erreur (saisi / remonté à tort) : on enlève son entrée
+// « BL (qté) » de l'historique des lignes et on retire la quantité du livré.
+// Vu le 14/12 : 822266 (BC 1072662) compté sur 1072252 → 145125 livré 50 au lieu de 30.
+async function retirerBLduDossier(racine,bl){
+  const d=dossierResume(racine);bl=String(bl).trim();
+  const touche=[];
+  d.lignes.forEach(l=>{
+    const hist=parseBLHistorique(f(l,'BLSign_x00e9_')||'');
+    const e=hist.filter(x=>String(x.bl)===bl);if(!e.length)return;
+    const q=e.reduce((t,x)=>t+(x.qte||0),0);
+    touche.push({l,q,hist:hist.filter(x=>String(x.bl)!==bl)});
+  });
+  if(!touche.length){toast('Le BL '+bl+' n’apparaît dans l’historique d’aucune ligne de '+racine,'ko');return;}
+  const autre=bcLiePourBL(bl);
+  const ok=await showConfirm('✕ Retirer le BL '+_escD(bl)+' de '+_escD(racine),
+    `${autre&&bcRacine(f(autre,'Title'))!==racine?`Ce BL appartient au BC <strong>${_escD(f(autre,'Title'))}</strong>.<br><br>`:''}Les quantités suivantes seront retirées du livré de ${_escD(racine)} :<br><br>${touche.map(t=>`<span class="mono">${_escD(f(t.l,'R_x00e9_f_x00e9_rence')||'—')}</span> ${_escD(f(t.l,'Produit_x002f_D_x00e9_signation')||'')} : livré ${Number(f(t.l,'Quantit_x00e9_livr_x00e9_e')||0)} → <strong>${Math.max(0,Number(f(t.l,'Quantit_x00e9_livr_x00e9_e')||0)-t.q)}</strong>`).join('<br>')}<br><br>La session magasin du BL n'est pas modifiée.`,'Retirer','submit');
+  if(!ok)return;
+  try{
+    for(const t of touche){
+      const corps={Quantit_x00e9_livr_x00e9_e:Math.max(0,Number(f(t.l,'Quantit_x00e9_livr_x00e9_e')||0)-t.q),BLSign_x00e9_:t.hist.map(x=>x.qte!=null?`${x.bl} (${x.qte})`:x.bl).join(' · ')};
+      await spPatch('sites/RseauxPlus','Lignes_BC',t.l.ID,corps);Object.assign(t.l,corps);
+    }
+    toast(`✅ BL ${bl} retiré de ${racine} (${touche.length} ligne${touche.length>1?'s':''})`);
+    openDossierBC(racine,true);
+  }catch(e){toast('🔴 '+e.message,'ko');}
 }
 // Filtre des articles du dossier BC (Livraisons partielles) : boutons, tuiles et badges d'état
 var _dosFiltre={racine:'',f:'tous',q:''};
