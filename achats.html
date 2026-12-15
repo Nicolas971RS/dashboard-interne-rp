@@ -4825,7 +4825,7 @@ async function cmdDossier(){
 const OCR_CDN='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
 let _ocrP=null,_ocrW=null;
 function loadOcr(){if(!_ocrP)_ocrP=new Promise((res,rej)=>{if(window.Tesseract)return res(window.Tesseract);const s=document.createElement('script');s.src=OCR_CDN;s.onload=()=>res(window.Tesseract);s.onerror=()=>{_ocrP=null;rej(new Error('lecteur d’image (OCR) indisponible'));};document.head.appendChild(s);});return _ocrP;}
-async function ocrWorker(){if(_ocrW)return _ocrW;const T=await loadOcr();_ocrW=await T.createWorker('fra',1);await _ocrW.setParameters({tessedit_pageseg_mode:'4',preserve_interword_spaces:'1'});return _ocrW;}
+async function ocrWorker(){if(_ocrW)return _ocrW;const T=await loadOcr();_ocrW=await T.createWorker('fra',1);await _ocrW.setParameters({tessedit_pageseg_mode:'4',preserve_interword_spaces:'1',user_defined_dpi:'200'});return _ocrW;}
 async function cmdRangeesOcr(doc){
   const w=await ocrWorker();const pages=[];
   for(let p=1;p<=Math.min(doc.numPages,4);p++){
@@ -4839,7 +4839,15 @@ async function cmdRangeesOcr(doc){
       // « 10702, 14 » lu en deux morceaux : on recolle les décimales
       for(let i=items.length-1;i>0;i--)if(/^\d+,$/.test(items[i-1].s)&&/^\d{1,4}$/.test(items[i].s)){items[i-1].s+=items[i].s;items[i-1].w+=items[i].w;items.splice(i,1);}
       if(items.length)rows.push({y:items[0].y,items:items.sort((a,b)=>a.x-b.x)});});
-    rows.sort((a,b)=>b.y-a.y);pages.push(rows);
+    // l'OCR découpe parfois une même ligne du tableau en plusieurs blocs (colonnes) : on les recolle par hauteur
+    rows.sort((a,b)=>b.y-a.y);const M=[];rows.forEach(r=>{const z=M[M.length-1];if(z&&Math.abs(z.y-r.y)<5){z.items=z.items.concat(r.items).sort((a,b)=>a.x-b.x);}else M.push(r);});
+    // référence coupée par l'OCR : « 5488 ,25 », « 88, 4065 » → « 5488.25 », « 88.4065 »
+    M.forEach(r=>{const I=r.items;
+      for(let i=0;i<Math.min(I.length-2,3);i++)if(/^\d{1,5}$/.test(I[i].s)&&/^[.,]$/.test(I[i+1].s)&&/^[A-Z0-9]{1,8}$/i.test(I[i+2].s)){I[i].s=I[i].s+'.'+I[i+2].s;I.splice(i+1,2);break;}
+      for(let i=0;i<Math.min(I.length-1,3);i++){const a=I[i].s,b=I[i+1].s;
+      if(/^\d{1,5}[.,]?$/.test(a)&&/^[.,]?[A-Z0-9]{1,8}$/i.test(b)&&(/[.,]$/.test(a)||/^[.,]/.test(b))){I[i].s=a.replace(/[.,]$/,'')+'.'+b.replace(/^[.,]/,'');I[i].w+=I[i+1].w;I.splice(i+1,1);break;}}
+      for(let i=0;i<Math.min(I.length,3);i++)if(/^\d{1,5},(\d{3,}|[A-Z][A-Z0-9]*)$/i.test(I[i].s))I[i].s=I[i].s.replace(',','.');});
+    pages.push(M);
   }
   pages.ocr=true;return pages;
 }
@@ -4941,7 +4949,8 @@ async function cmdLirePdf(buf){return cmdAnalyse(await cmdRangees(buf));}
 const ARC_MOIS={janvier:1,'février':2,fevrier:2,mars:3,avril:4,mai:5,juin:6,juillet:7,'août':8,aout:8,septembre:9,octobre:10,novembre:11,'décembre':12,decembre:12};
 function arcDate(s){
   s=String(s||'');let m=s.match(/(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})/);
-  if(m){const a=m[3].length===2?'20'+m[3]:m[3];return `${a}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`;}
+  // date impossible (lecture OCR ratée : 68/04/78…) : ignorée
+  if(m){const a=m[3].length===2?'20'+m[3]:m[3];if(+m[2]<1||+m[2]>12||+m[1]<1||+m[1]>31||+a<2020||+a>2035)return '';return `${a}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`;}
   m=s.toLowerCase().match(/(\d{1,2})(?:er)?\s+(janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[uû]t|septembre|octobre|novembre|d[ée]cembre)\s+(\d{4})/);
   if(m){const k=m[2].replace('û','u');const mo=ARC_MOIS[k]||ARC_MOIS[k.replace('e','é')];if(mo)return `${m[3]}-${String(mo).padStart(2,'0')}-${m[1].padStart(2,'0')}`;}
   return '';
@@ -4985,13 +4994,14 @@ function arcLireOcr(row,refs,qb,pb,mb){
   const T=row.items.map(it=>it.s).filter(t=>!refs.includes(arcNorm(t)));
   const N=T.map(arcOcrCands).map((C,i)=>({i,C})).filter(x=>x.C.length);
   let best=null;
-  for(let a=0;a<N.length;a++)for(let b=a+1;b<N.length;b++)for(let k=b+1;k<N.length;k++)
+  // l'ordre des colonnes varie (HUOT : P.U, valeur, quantité) : toutes les combinaisons
+  for(let a=0;a<N.length;a++)for(let b=0;b<N.length;b++)for(let k=0;k<N.length;k++){if(a===b||a===k||b===k)continue;
     for(const q of N[a].C)for(const p of N[b].C)for(const m of N[k].C){
       if(Math.abs(q.v*p.v-m.v)>Math.max(0.02,m.v*0.0005))continue;
-      const sc=q.cout+p.cout+m.cout-(qb&&Math.abs(q.v-qb)<0.001?2:0)-(pb&&Math.abs(p.v-pb)<0.006?1:0)-(mb&&Math.abs(m.v-mb)<0.02?2:0)+(N.length-1-k)*0.1
+      const sc=q.cout+p.cout+m.cout-(qb&&Math.abs(q.v-qb)<0.001?2:0)-(pb&&Math.abs(p.v-pb)<0.006?1:0)-(mb&&Math.abs(m.v-mb)<0.02?2:0)+(k<Math.max(a,b)?0.3:0)+(N.length-1-k)*0.05
         // ordre de grandeur : un montant 100 fois trop grand (virgule perdue) n'est pas plausible
         +(mb?Math.min(3,Math.abs(Math.log10(m.v/mb))*3):0)+(pb?Math.min(3,Math.abs(Math.log10(p.v/pb))*2):0)+(qb?Math.min(3,Math.abs(Math.log10(q.v/qb))*2):0);
-      if(!best||sc<best.sc)best={sc,qa:q.v,pa:p.v,ma:m.v};}
+      if(!best||sc<best.sc)best={sc,qa:q.v,pa:p.v,ma:m.v};}}
   if(best)return best;
   // pas de trio cohérent : si un des montants lus est celui du BC, la ligne est confirmée telle quelle
   if(mb&&N.some(x=>x.C.some(c=>Math.abs(c.v-mb)<0.02)))return {qa:qb,pa:pb,ma:mb,partiel:true};
@@ -5021,8 +5031,7 @@ function arcAnalyse(pages,c){
   const cand=txt.map(t=>({t,d:RX_LIV.test(t)&&!/factur|paiement|[ée]ch[ée]ance/i.test(t)?arcDate(t):''})).filter(x=>x.d);
   const pref=cand.find(x=>/accept|confirm|pr[ée]vision|pr[ée]vu|annonc/i.test(x.t))||cand[0];if(pref)r.dispo=pref.d;
   // colonne « Délai » du tableau des articles (CAHORS…) : la date la plus tardive des lignes sous l'en-tête
-  if(!r.dispo){const h=txt.findIndex(t=>/\bd[ée]lai\b/i.test(t)&&/r[ée]f|d[ée]signation|quantit/i.test(t));
-    if(h>=0){const D=txt.slice(h+1,h+40).map(t=>arcDate(t)).filter(Boolean).sort();if(D.length)r.dispo=D[D.length-1];}}
+
   // total HT
   const RX_TOT=[/H\.?\s?T\.?\s*Total|Total\s*H\.?\s?T/i,/Montant\s*H\.?\s?T|Net\s*H\.?\s?T|Total\s*net|H\.?\s?T\.?\s*\(?\s*hors/i];
   for(const rx of RX_TOT){if(r.totalHT!=null)break;for(let i=0;i<rows.length;i++){if(!rx.test(txt[i])||/T\.?T\.?C|T\.?V\.?A/i.test(txt[i]))continue;
@@ -5086,6 +5095,8 @@ function arcAnalyse(pages,c){
     }
     r.lignes.push(o);
   }
+  // colonne « Délai » du tableau (CAHORS…) : la date la plus tardive lue sur les lignes d'articles retrouvées
+  if(!r.dispo&&txt.some(t=>/\bd[ée]lai\b/i.test(t)&&/r[ée]f|d[ée]signation|quantit/i.test(t))){const D=[...pris].map(i=>arcDate(txt[i])).filter(Boolean).sort();if(D.length)r.dispo=D[D.length-1];}
   // lignes de l'ARC absentes du BC (ex. palettes consignées, frais)
   rows.forEach((row,i)=>{
     if(pris.has(i)||!row.items.length)return;const t0=row.items[0].s;
