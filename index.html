@@ -3626,7 +3626,7 @@ async function _brouillonOutlook({docs,objet,corps,to,nomEml}){
 // ═══ BPCE FACTOR — facture > 7 000 € : BL tamponné « reçu conforme » à obtenir du client ═══
 // Exigence de l'affacturage : toute facture au-delà du seuil doit être accompagnée du BL
 // portant le tampon du client et la mention « reçu conforme » (date + signature).
-const FACTOR_SEUIL_TTC=7000;   // seuil BPCE, comparé au TTC
+const FACTOR_SEUIL_HT=7000;    // seuil BPCE, comparé au montant HT (confirmé par Nickos le 15/12/2026)
 const FACTOR_TVA=0.085;        // TVA Guadeloupe — montant BC stocké en HT
 // Clients cédés à BPCE Factor : fichier « Fichiers_clients_BPCE.xlsx » de Monique (15/12/2026, 102 clients).
 // Noms tels qu'exportés d'Image (parfois tronqués : « ANTRAS ANTILLES TRAVAUX SPECIA »).
@@ -3666,7 +3666,7 @@ function factorTTC(item){return montantBC(item)*(1+FACTOR_TVA);}
 function factorConcerne(item){
   if(!item)return false;
   if(!String(f(item,nFCKey())||'').trim())return false;
-  if(factorTTC(item)<=FACTOR_SEUIL_TTC)return false;
+  if(montantBC(item)<=FACTOR_SEUIL_HT)return false;
   if(!FACTOR_CLIENTS.length)return true;
   return !!factorClientListe(getClient(item));
 }
@@ -3699,7 +3699,7 @@ async function _factorDocs(item){
 function factorBlocHtml(item){
   if(!factorConcerne(item))return'';
   return`<div style="background:#fff7ed;border:1px solid #fdba74;border-left:4px solid #c2410c;border-radius:var(--radius-sm);padding:9px 12px;margin-bottom:10px;font-size:12.5px;color:#7c2d12;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-    <span style="flex:1;min-width:220px">🏦 <strong>BPCE Factor</strong> — facture ${_escD(f(item,nFCKey()))} &gt; ${FACTOR_SEUIL_TTC.toLocaleString('fr-FR')} € TTC (≈ ${fmtMoney(factorTTC(item))}) : le BL doit revenir <strong>tamponné et signé « reçu conforme »</strong> par le client.</span>
+    <span style="flex:1;min-width:220px">🏦 <strong>BPCE Factor</strong> — facture ${_escD(f(item,nFCKey()))} &gt; ${FACTOR_SEUIL_HT.toLocaleString('fr-FR')} € HT (${fmtMoney(montantBC(item))} HT) : le BL doit revenir <strong>tamponné et signé « reçu conforme »</strong> par le client.</span>
     <button class="btn" style="height:28px;font-size:12px;background:#c2410c;color:#fff;border-color:#c2410c;font-weight:700" onclick="openMailFactor(${item.ID})">✉️ Demander le BL tamponné</button>
   </div>`;
 }
@@ -3709,9 +3709,9 @@ function factorApresFC(id,delai){
   if(!factorConcerne(item))return;
   setTimeout(()=>{
     const numBC=f(item,'Title')||('BC-'+id);
-    openModal('🏦 Facture > 7 000 € — BPCE Factor',`
+    openModal('🏦 Facture > 7 000 € HT — BPCE Factor',`
       <div style="font-size:13px;line-height:1.6;margin-bottom:12px">
-        La facture <strong class="mono">${_escD(f(item,nFCKey()))}</strong> (${_escD(numBC)} · ${_escD(getClient(item))}) fait <strong>≈ ${fmtMoney(factorTTC(item))} TTC</strong>.<br>
+        La facture <strong class="mono">${_escD(f(item,nFCKey()))}</strong> (${_escD(numBC)} · ${_escD(getClient(item))}) fait <strong>${fmtMoney(montantBC(item))} HT</strong>.<br>
         BPCE Factor exige le <strong>BL tamponné et signé « reçu conforme »</strong> par le client.
       </div>
       <button class="btn" style="height:36px;font-size:13px;background:#c2410c;color:#fff;border-color:#c2410c;font-weight:700;margin-bottom:10px" onclick="openMailFactor(${id})">✉️ Préparer le mail au client</button>
@@ -3734,7 +3734,7 @@ async function openMailFactor(id){
   const blTxt=bls.length>1?'les BL n° '+bls.join(', '):'le BL n° '+(bls[0]||'—');
   const vend=sessionStorage.getItem('user_name')||vendeurConnecte()||'';
   document.getElementById('modal-body').innerHTML=`
-    <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:8px">${e(f(item,'Title')||'BC-'+id)} · ${e(client)} · facture <strong class="mono">${e(fc)}</strong> · ≈ ${fmtMoney(factorTTC(item))} TTC</div>
+    <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:8px">${e(f(item,'Title')||'BC-'+id)} · ${e(client)} · facture <strong class="mono">${e(fc)}</strong> · ${fmtMoney(montantBC(item))} HT</div>
     ${info.docs.length?`<div style="border:1px solid var(--border);border-radius:var(--radius-sm);padding:6px 10px;margin-bottom:8px">
       ${info.docs.map((d,i)=>`<label style="display:flex;gap:8px;align-items:center;padding:4px 0;font-size:12.5px;cursor:pointer;text-transform:none;letter-spacing:0;color:var(--text-primary)"><input type="checkbox" class="mf-doc" data-i="${i}" checked style="width:16px;height:16px"> 📎 ${e(d.lib)}</label>`).join('')}
     </div>`:''}
@@ -3744,7 +3744,7 @@ async function openMailFactor(id){
     <div class="mf"><label>Message (modifiable ensuite dans Outlook)</label><textarea id="mf-corps" rows="12">${e(
 `Bonjour,
 
-Dans le cadre de notre contrat d'affacturage avec BPCE Factor, toute facture d'un montant supérieur à ${FACTOR_SEUIL_TTC.toLocaleString('fr-FR')} € doit être accompagnée du bon de livraison correspondant, portant :
+Dans le cadre de notre contrat d'affacturage avec BPCE Factor, toute facture d'un montant supérieur à ${FACTOR_SEUIL_HT.toLocaleString('fr-FR')} € HT doit être accompagnée du bon de livraison correspondant, portant :
 - le tampon de votre société ;
 - la mention « reçu conforme », avec date et signature.
 
