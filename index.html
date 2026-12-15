@@ -8268,7 +8268,7 @@ async function nettoyerDoublonsBC(bcId){
   const dbl=lignesDoublonsBC(bcId);
   if(!dbl.length)return;
   const bc=(DATA.suivi||[]).find(x=>x.ID===bcId);
-  const ok=await showConfirm('🧹 Lignes en double',`Supprimer <strong>${dbl.length}</strong> ligne${dbl.length>1?'s':''} en double du BC <strong>${_escD(f(bc,'Title')||'')}</strong> ? Une ligne par article est conservée. Le BC d'origine n'est pas touché.`,'Supprimer','delete');
+  const ok=await showConfirm('🧹 Lignes en double',`Supprimer <strong>${dbl.length}</strong> ligne${dbl.length>1?'s':''} en double du BC <strong>${_escD(f(bc,'Title')||'')}</strong> ? Une ligne par article est conservée (celle qui a le plus de livré)${dbl.map(l=>`<br>· ligne ${_escD(f(l,'Title')||'')} <span class="mono">${_escD(f(l,'R_x00e9_f_x00e9_rence')||'')}</span> : cmd ${Number(f(l,'Quantit_x00e9_command_x00e9_e')||0)}, livré ${Number(f(l,'Quantit_x00e9_livr_x00e9_e')||0)} → supprimée`).join('')}`,'Supprimer','delete');
   if(!ok)return;
   let n=0;
   for(const l of dbl){try{await spDelete('sites/RseauxPlus','Lignes_BC',l.ID);DATA.lignes=DATA.lignes.filter(x=>x!==l);n++;}catch(e){console.warn('[doublons]',e.message);}}
@@ -8427,6 +8427,13 @@ function openDossierBC(racine,silencieux){
       <thead><tr>${['Ligne','Référence','Désignation','Cmd','Livré','RAL','État','Livré par BL',''].map(th).join('')}</tr></thead>
       <tbody>${rowsArt||'<tr class="empty-row"><td colspan="9">Aucune ligne article</td></tr>'}</tbody>
     </table></div>
+    ${(()=>{const dbl=d.root?lignesDoublonsBC(d.root.ID):[];if(!dbl.length)return'';
+      const garde=l=>d.lignes.find(x=>x!==l&&!dbl.includes(x)&&_normTxt(f(x,'R_x00e9_f_x00e9_rence')||'')===_normTxt(f(l,'R_x00e9_f_x00e9_rence')||'')&&_normTxt(f(x,'Produit_x002f_D_x00e9_signation')||'')===_normTxt(f(l,'Produit_x002f_D_x00e9_signation')||''));
+      return`<div style="background:var(--amber-light,#fffbeb);border:1px solid #fcd34d;border-left:4px solid var(--amber,#b45309);border-radius:var(--radius-sm);padding:9px 12px;margin-bottom:14px;font-size:12.5px">
+      <div style="font-weight:800;color:#92400e;font-size:13px;margin-bottom:4px">⚠️ ${dbl.length} article${dbl.length>1?'s':''} en double sur le BC ${_escD(titreRoot)} : commandé et livré comptés deux fois</div>
+      ${dbl.map(l=>{const g=garde(l);return`<div>· <span class="mono">${_escD(f(l,'R_x00e9_f_x00e9_rence')||'')}</span> ${_escD(f(l,'Produit_x002f_D_x00e9_signation')||'')} : ligne ${_escD(f(l,'Title')||'')} (cmd ${num(l,'Quantit_x00e9_command_x00e9_e')}, livré ${num(l,'Quantit_x00e9_livr_x00e9_e')}) ${g?`en plus de la ligne ${_escD(f(g,'Title')||'')} (cmd ${num(g,'Quantit_x00e9_command_x00e9_e')}, livré ${num(g,'Quantit_x00e9_livr_x00e9_e')})`:''}</div>`;}).join('')}
+      <div style="margin-top:6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn" style="height:26px;font-size:12px;color:#b45309;border-color:#fcd34d" onclick="nettoyerDoublonsBC(${d.root.ID})">🧹 Supprimer la ligne en double</button>
+      <span style="color:var(--text-muted);font-size:11.5px">Vérifie d’abord sur le BC du client : s’il a vraiment commandé l’article deux fois, ne supprime rien.</span></div></div>`;})()}
     ${horsBC.length?`<div style="background:var(--red-light,#fef2f2);border:1px solid #fca5a5;border-left:4px solid var(--red,#b91c1c);border-radius:var(--radius-sm);padding:9px 12px;margin-bottom:14px">
       <div style="font-weight:800;color:var(--red,#b91c1c);font-size:13px;margin-bottom:4px">⚠️ Livré hors commande : ${horsBC.length} article${horsBC.length>1?'s':''} absent${horsBC.length>1?'s':''} du BC ${_escD(titreRoot)}</div>
       <div style="font-size:12px;color:var(--text-secondary);margin-bottom:6px">Sorti du magasin sur un BL de ce dossier, mais pas commandé sur le BC (ni sur son devis). À vérifier avec le vendeur : substitution, oubli sur le BC, ou erreur de livraison. Si le client l'a bien commandé, ajoute-le au BC avec 🔧 Traiter.</div>
@@ -8864,6 +8871,8 @@ async function openAccordCadre(id){
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
       <div id="cad-filtres" style="display:flex;gap:5px;flex-wrap:wrap">${_cadreChips(c)}</div>
       <button class="btn" style="height:28px;font-size:12px" onclick="imprimerAccordCadre(${id})">🖨️ Imprimer</button></div>
+    <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px"><input type="text" id="cad-q" placeholder="🔍 Référence ou désignation (ex. 181802, ecobox, PVC 160)" oninput="filtrerCadre()" style="flex:1;height:30px;padding:0 10px;border:1px solid var(--border);border-radius:var(--radius-sm);font-size:12.5px"><button type="button" class="btn" style="height:30px;font-size:12px" onclick="document.getElementById('cad-q').value='';filtrerCadre()">✕</button><span id="cad-q-n" style="font-size:11.5px;color:var(--text-muted);white-space:nowrap"></span></div>
+    <style>#cad-table thead th{position:sticky;top:0;z-index:2;background:var(--grey-xlight,#f1f5f9);box-shadow:0 1px 0 var(--border)}</style>
     <div class="tc" style="max-height:48vh;overflow:auto"><table style="min-width:0" id="cad-table"><thead><tr><th>Réf.</th><th>Désignation</th><th>Prix devis</th><th>Accordé</th><th>Commandé</th><th>Livré</th><th>Reste à cder</th><th>État</th><th>BC</th></tr></thead>
       <tbody>${c.art.map(ligne).join('')}${c.hors.length?`<tr data-cat="hors"><td colspan="9" style="background:var(--red-light);color:var(--red);font-weight:700;font-size:12px">Commandé hors devis (prix du devis non applicable)</td></tr>`+c.hors.map(ligne).join(''):''}</tbody></table></div>
     <h3 style="font-size:13px;margin:12px 0 6px">📦 BC rattachés (${c.bcs.length})</h3>
@@ -8894,8 +8903,19 @@ function _cadreChips(c){
   }).join('');
 }
 function filtrerCadre(k){
+  if(k===undefined)k=(window._cadreVue&&window._cadreVue.filtre)||'tous';
   const cats=(_CAD_F.find(x=>x[0]===k)||[])[2];
-  document.querySelectorAll('#cad-table tbody tr').forEach(r=>{r.style.display=!cats||cats.includes(r.dataset.cat)?'':'none';});
+  const mots=_normTxt(document.getElementById('cad-q')?.value||'').split(/\s+/).filter(Boolean);
+  let n=0,tot=0;
+  document.querySelectorAll('#cad-table tbody tr').forEach(r=>{
+    const titre=r.children.length===1;
+    const okCat=!cats||cats.includes(r.dataset.cat);
+    const txt=titre?'':_normTxt(r.children[0].innerText+' '+r.children[1].innerText);
+    const okQ=titre?!mots.length:mots.every(m=>txt.includes(m));
+    r.style.display=okCat&&okQ?'':'none';
+    if(!titre){tot++;if(okCat&&okQ)n++;}
+  });
+  const c=document.getElementById('cad-q-n');if(c)c.textContent=mots.length?n+' / '+tot:'';
   document.querySelectorAll('#cad-filtres .cad-f').forEach(b=>b.classList.toggle('navy',b.dataset.f===k));
   if(window._cadreVue)window._cadreVue.filtre=k;
 }
@@ -8903,7 +8923,8 @@ function imprimerAccordCadre(id){
   const v=window._cadreVue;if(!v||v.id!==id){toast('Rouvre l’accord-cadre','ko');return;}
   const bc=(DATA.suivi||[]).find(x=>x.ID===id);const {c,d,tot,pct,filtre}=v;
   const [,lbl,cats]=_CAD_F.find(x=>x[0]===filtre)||_CAD_F[0];
-  const lignes=[...c.art,...c.hors].filter(a=>!cats||cats.includes(_cadreCat(a)));
+  const mots=_normTxt(document.getElementById('cad-q')?.value||'').split(/\s+/).filter(Boolean);
+  const lignes=[...c.art,...c.hors].filter(a=>(!cats||cats.includes(_cadreCat(a)))&&mots.every(m=>_normTxt((a.ref||'')+' '+(a.alias||[]).join(' ')+' '+(a.des||'')).includes(m)));
   if(!lignes.length){toast('Aucun article dans ce filtre','ko');return;}
   const e=v=>_escD(String(v==null?'':v));const fq=x=>String(+Number(x).toFixed(2)).replace('.',',');
   const lib={non:'pas encore commandé',reste:'partiellement',solde:'tout commandé',depasse:'dépassé',hors:'hors devis'};
