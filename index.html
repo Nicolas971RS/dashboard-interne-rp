@@ -8293,7 +8293,11 @@ function openDossierBC(racine,silencieux){
     if(ref!==undefined){const k=bl+'|'+_normTxt(ref);if(vus.has(k))return;vus.add(k);
       L.art.push(`${ref}${qte!=null?' ×'+qte:''}`);if(qte)L.total+=qte;}
   };
-  d.lignes.forEach(l=>parseBLHistorique(f(l,'BLSign_x00e9_')||'').forEach(e=>addLiv(e.bl,'',f(l,'R_x00e9_f_x00e9_rence')||f(l,'Produit_x002f_D_x00e9_signation')||'',e.qte)));
+  // Même déduction que la colonne « Livré par BL » : part du BL d'origine non notée sur les anciennes lignes
+  const _blRootLiv=String(f(root,'N_x00b0_BL')||'').trim();
+  d.lignes.forEach(l=>{const raw=f(l,'BLSign_x00e9_')||'';const estRoot=d.root&&String(l.BCId)===String(d.root.ID);
+    parseBLHistorique(estRoot&&_blRootLiv?histoAvecBL(raw,_blRootLiv,num(l,'Quantit_x00e9_livr_x00e9_e')):raw)
+      .forEach(e=>addLiv(e.bl,'',f(l,'R_x00e9_f_x00e9_rence')||f(l,'Produit_x002f_D_x00e9_signation')||'',e.qte));});
   if(f(root,'N_x00b0_BL'))addLiv(f(root,'N_x00b0_BL'),titreRoot);
   d.bcs.filter(b=>b!==d.root).forEach(b=>{
     const bl=f(b,'N_x00b0_BL');if(!bl)return;
