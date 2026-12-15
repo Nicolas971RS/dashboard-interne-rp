@@ -8751,21 +8751,74 @@ async function chargerCadre(cadre,force){
   const d=JSON.parse(new TextDecoder().decode(buf));
   _cadreCache[cadre.ID]=d;return d;
 }
-// Consommation : accordé (devis) / commandé et livré (lignes des BC rattachés)
+// Consommation : accordé (devis) / commandé et livré.
+// Sources : (1) lignes des BC rattachés par N° Devis ; (2) enlèvements SANS BC =
+// Demandes BC ouvertes dont l'ID_Devis = n° du devis → articles du BL scanné
+// (commandé = livré = quantité sortie). Une demande passée « BC reçu », ou dont le
+// BL figure déjà sur un BC rattaché, n'est pas recomptée.
+// Réf. absente du devis mais désignation identique à UNE ligne du devis (réf. mal
+// lue au scan du devis : 1211L1T / 121L1T) → comptée sur la ligne du devis.
+const _chCode=s=>(String(s||'').toUpperCase().match(/CH\d{4,}/)||[])[0]||'';
+const _chNom=s=>_normTxt(String(s||'').replace(/CH\d{4,}/ig,'').replace(/^[\s\-–:·]+|[\s\-–:·]+$/g,''));
+function cadreChantierRef(cadre,bcs){
+  const ch=getChantier(cadre);const nom=ch&&ch!=='—'?_chNom(ch):'';const codes=new Set();
+  if(_chCode(ch))codes.add(_chCode(ch));
+  bcs.forEach(b=>{const x=getChantier(b);const n=_chNom(x);if(nom&&n&&(n.includes(nom)||nom.includes(n))&&_chCode(x))codes.add(_chCode(x));});
+  return{nom,codes};
+}
+function chantierDiffere(ref,b){
+  const x=getChantier(b);if(!x||x==='—'||(!ref.nom&&!ref.codes.size))return false;
+  const c=_chCode(x),n=_chNom(x);
+  if(c&&ref.codes.size)return!ref.codes.has(c);
+  if(n&&ref.nom)return!(n.includes(ref.nom)||ref.nom.includes(n));
+  return false;
+}
+function enlevementsDuCadre(cadre,blsComptes){
+  const n=cadreDevis(cadre);if(!n)return[];
+  return (DATA.dbc||[]).filter(d=>_dbcOuverte(d)&&_numDevis(f(d,'ID_Devis'))===n).map(d=>{
+    const toks=_blTokens(f(d,'N_x00b0_BL'));
+    const dejaBC=toks.some(t=>blsComptes.has(t));
+    const bls=toks.map(t=>{const s=findSessionByBL(t);const ls=s?lignesDeSession(s.ID).filter(l=>Number(f(l,'Quantite_Scannee')||0)>0):[];return{bl:t,s,ls};});
+    return{d,toks,dejaBC,bls};
+  });
+}
 function consoCadre(cadre,data,exclureId){
-  const art=new Map(),hors=new Map();
-  (data.lignes||[]).forEach(l=>{const k=_rcRef(l.ref);const x=art.get(k);if(x)x.qte+=l.qte;else art.set(k,{...l,cmd:0,liv:0,bcs:[]});});
+  const art=new Map(),hors=new Map(),parDes=new Map();
+  (data.lignes||[]).forEach(l=>{const k=_rcRef(l.ref);const x=art.get(k);if(x)x.qte+=l.qte;else art.set(k,{...l,cmd:0,liv:0,bcs:[],alias:[]});});
+  art.forEach(a=>{const k=_normTxt(a.des||'');if(!k)return;parDes.set(k,parDes.has(k)?null:a);});
+  const cible=(ref,des)=>{const r=_rcRef(ref);if(art.has(r))return art.get(r);if(hors.has(r))return hors.get(r);
+    const a=parDes.get(_normTxt(des||''));if(a&&r){if(!a.alias.includes(r))a.alias.push(r);return a;}
+    const t={ref,des:des||'',qte:0,pu:null,cmd:0,liv:0,bcs:[],alias:[]};hors.set(r,t);return t;};
+  const compter=(t,src,c,lv,type)=>{t.cmd+=c;t.liv+=lv;const e=t.bcs.find(x=>x.bc===src);if(e){e.q+=c;e.l+=lv;}else t.bcs.push({bc:src,q:c,l:lv,type});};
   const bcs=bcsDuCadre(cadre).filter(b=>b.ID!==exclureId);
+  const blsComptes=new Set();
   bcs.forEach(b=>{
-    dossierResume(f(b,'Title')).lignes.forEach(l=>{
+    const dr=dossierResume(f(b,'Title'));
+    dr.bcs.forEach(x=>_blTokens(f(x,'N_x00b0_BL')).forEach(t=>blsComptes.add(t)));
+    dr.lignes.forEach(l=>{
+      parseBLHistorique(f(l,'BLSign_x00e9_')||'').forEach(e=>_blTokens(e.bl).forEach(t=>blsComptes.add(t)));
       const r=_rcRef(f(l,'R_x00e9_f_x00e9_rence'));if(!r)return;
-      const c=Number(f(l,'Quantit_x00e9_command_x00e9_e')||0),lv=Number(f(l,'Quantit_x00e9_livr_x00e9_e')||0);
-      let t=art.get(r)||hors.get(r);
-      if(!t){t={ref:f(l,'R_x00e9_f_x00e9_rence'),des:f(l,'Produit_x002f_D_x00e9_signation')||'',qte:0,pu:null,cmd:0,liv:0,bcs:[]};hors.set(r,t);}
-      t.cmd+=c;t.liv+=lv;const e=t.bcs.find(x=>x.bc===f(b,'Title'));if(e)e.q+=c;else t.bcs.push({bc:f(b,'Title'),q:c});
+      compter(cible(f(l,'R_x00e9_f_x00e9_rence'),f(l,'Produit_x002f_D_x00e9_signation')),f(b,'Title'),
+        Number(f(l,'Quantit_x00e9_command_x00e9_e')||0),Number(f(l,'Quantit_x00e9_livr_x00e9_e')||0),'bc');
     });
   });
-  return{art:[...art.values()],hors:[...hors.values()],bcs};
+  const enl=enlevementsDuCadre(cadre,blsComptes);
+  enl.forEach(e=>{if(e.dejaBC)return;
+    e.bls.forEach(x=>x.ls.forEach(l=>{const q=Number(f(l,'Quantite_Scannee')||0);const r=_rcRef(f(l,'Reference_Article'));
+      if(!r||/^FOU\d/i.test(r))return;
+      compter(cible(f(l,'Reference_Article'),f(l,'Designation')),'BL '+x.bl+' sans BC',q,q,'enl');}));
+  });
+  const chRef=cadreChantierRef(cadre,bcs);
+  const autreChantier=bcs.filter(b=>chantierDiffere(chRef,b));
+  return{art:[...art.values()],hors:[...hors.values()],bcs,enl,autreChantier};
+}
+// Retire le N° Devis d'un BC rattaché par erreur (autre chantier) : il sort de l'accord-cadre
+async function detacherDuCadre(cadreId,bcId){
+  const b=(DATA.suivi||[]).find(x=>x.ID===bcId);if(!b)return;
+  const ok=await showConfirm('Détacher de l’accord-cadre',`Retirer le N° Devis <strong>${_escD(f(b,'N_x00b0_Devis')||'')}</strong> du BC <strong>${_escD(f(b,'Title'))}</strong> (chantier ${_escD(getChantier(b))}) ?<br>Ses articles ne compteront plus dans l’accord-cadre. Les BC partiels de ce BC gardent leur N° Devis mais ne sont plus repris (ils passent par leur BC d’origine).`,'Détacher','submit');
+  if(!ok)return;
+  try{await spPatch('sites/RseauxPlus','Suivi_BC',bcId,{N_x00b0_Devis:''});b.N_x00b0_Devis='';toast('BC '+f(b,'Title')+' détaché','ok');openAccordCadre(cadreId);}
+  catch(e){toast('🔴 '+e.message,'ko');}
 }
 const _eur=v=>v==null?'—':Number(v).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})+' €';
 async function openAccordCadre(id){
@@ -8785,22 +8838,27 @@ async function openAccordCadre(id){
     if(r===0)return chip('✅ tout commandé','var(--green-light)','var(--green)');
     if(a.cmd>0)return chip('reste '+r,'var(--amber-light)','var(--amber)');
     return chip('pas encore commandé','var(--grey-xlight)','var(--text-muted)');};
-  const ligne=a=>`<tr data-cat="${_cadreCat(a)}"><td class="mono">${_escD(a.ref)}</td><td style="font-size:12px">${_escD(a.des)}</td>
+  const srcTxt=x=>x.type==='enl'?`<span style="color:var(--amber)">🚚 ${_escD(x.bc)}</span> (${x.q})`:`${_escD(x.bc)} (${x.q}${x.l!==x.q?' · liv '+x.l:''})`;
+  const ligne=a=>`<tr data-cat="${_cadreCat(a)}"><td class="mono">${_escD(a.ref)}${a.alias&&a.alias.length?`<div style="font-size:10px;color:var(--text-muted);font-family:inherit" title="Réf. du devis mal lue : rapprochée par la désignation">cdé sous ${a.alias.map(_escD).join(', ')}</div>`:''}</td><td style="font-size:12px">${_escD(a.des)}</td>
     <td style="text-align:right">${a.pu!=null?_eur(a.pu):'—'}</td><td style="text-align:right;font-weight:700">${a.qte||'—'}</td>
     <td style="text-align:right">${a.cmd}</td><td style="text-align:right;color:var(--green)">${a.liv}</td>
     <td style="text-align:right;font-weight:700;color:${a.qte-a.cmd>0?'var(--navy)':'var(--text-muted)'}">${a.qte?Math.max(0,a.qte-a.cmd):'—'}</td>
     <td>${a.qte?etat(a):chip('hors devis','var(--red-light)','var(--red)')}</td>
-    <td style="font-size:11px" class="mono">${a.bcs.map(x=>_escD(x.bc)+' ('+x.q+')').join(' · ')||'—'}</td></tr>`;
+    <td style="font-size:11px" class="mono">${a.bcs.map(srcTxt).join(' · ')||'—'}</td></tr>`;
   const k=(lbl,val,sub)=>`<div style="flex:1;min-width:150px;border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px 12px"><div style="font-size:10.5px;text-transform:uppercase;color:var(--text-muted)">${lbl}</div><div style="font-size:18px;font-weight:800;color:var(--navy)">${val}</div>${sub?`<div style="font-size:11px;color:var(--text-muted)">${sub}</div>`:''}</div>`;
   body.innerHTML=`
     <div style="font-size:12.5px;color:var(--text-secondary);margin-bottom:10px"><strong>${_escD(getClient(cadre)||d.client||'')}</strong> · ${_escD(f(cadre,'Title'))} · devis <strong>${_escD(d.devis)}</strong>${d.objet?' · '+_escD(d.objet):''} · vendeur ${_escD(f(cadre,'Vendeurencharge')||'—')}<br>
       Les BC du client sont rattachés par leur <strong>N° Devis = ${_escD(d.devis)}</strong>. Quantités et prix du devis : dépassement signalé dans Traiter, jamais bloqué.</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
       ${k('Accordé (devis)',_eur(tot.acc),c.art.length+' articles')}
-      ${k('Commandé',_eur(tot.cmd),pct+' % de l’accord · '+c.bcs.length+' BC')}
+      ${k('Commandé',_eur(tot.cmd),pct+' % de l’accord · '+c.bcs.length+' BC'+(c.enl.filter(e=>!e.dejaBC).length?' + '+c.enl.filter(e=>!e.dejaBC).length+' enlèv. sans BC':''))}
       ${k('Livré',_eur(tot.liv),'')}
       ${k('Reste à commander',_eur(tot.acc-tot.cmd),'')}
     </div>
+    ${c.autreChantier.length?`<div style="background:var(--amber-light);border:1px solid var(--amber);border-radius:var(--radius-sm);padding:7px 10px;font-size:12.5px;color:#7c2d12;margin-bottom:10px">⚠️ <strong>${c.autreChantier.length} BC rattaché${c.autreChantier.length>1?'s':''} sur un autre chantier</strong> que ${_escD(getChantier(cadre))} : ${c.autreChantier.map(b=>`<strong class="mono">${_escD(f(b,'Title'))}</strong> (${_escD(getChantier(b))}) <button class="btn" style="height:22px;font-size:11px;padding:0 6px" onclick="detacherDuCadre(${id},${b.ID})">Détacher</button>`).join(' · ')}<br>Ils sont comptés dans l’accord. Si le N° Devis a été saisi par erreur, détache-les.</div>`:''}
+    ${c.enl.length?`<div style="border:1px solid var(--border);border-left:4px solid var(--amber);border-radius:var(--radius-sm);padding:7px 10px;font-size:12.5px;margin-bottom:10px">🚚 <strong>Enlèvements sans BC</strong> (Demandes BC avec devis ${_escD(d.devis)}) : ${c.enl.map(e=>{const nb=e.bls.reduce((t,x)=>t+x.ls.length,0);const sans=e.bls.filter(x=>!x.ls.length).map(x=>x.bl);
+      return`<span style="white-space:nowrap"><a href="javascript:void 0" onclick="closeModal();openDBCPanel(${e.d.ID})" style="color:var(--blue);font-weight:700">DBC-${e.d.ID}</a> BL ${_escD(e.toks.join(', ')||'—')} · ${e.dejaBC?'<span style="color:var(--text-muted)">déjà sur un BC</span>':nb+' article'+(nb>1?'s':'')}${sans.length&&!e.dejaBC?` <span style="color:var(--red)">· BL ${_escD(sans.join(', '))} non scanné, non compté</span>`:''}</span>`;}).join(' · ')}
+      <div style="font-size:11px;color:var(--text-muted)">Comptés comme commandés et livrés. Quand le BC arrive (demande « BC reçu »), c’est le BC qui prend le relais.</div></div>`:''}
     ${d.totalNet!=null&&Math.abs(tot.acc-d.totalNet)>1?`<div style="background:var(--red-light);border:1px solid var(--red);border-radius:var(--radius-sm);padding:7px 10px;font-size:12.5px;color:var(--red);margin-bottom:10px">⚠️ Les lignes font ${_eur(tot.acc)}, le devis ${_eur(d.totalNet)} (écart ${_eur(d.totalNet-tot.acc)}) : une ligne manque ou est mal lue. <button class="btn" style="height:24px;font-size:11.5px;margin-left:6px" onclick="openCorrigerCadre(${id})">✏️ Corriger</button></div>`:''}
     <div style="height:8px;background:var(--grey-xlight);border-radius:4px;margin-bottom:12px;overflow:hidden"><div style="height:100%;width:${Math.min(100,pct)}%;background:var(--teal)"></div></div>
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
@@ -8809,7 +8867,7 @@ async function openAccordCadre(id){
     <div class="tc" style="max-height:48vh;overflow:auto"><table style="min-width:0" id="cad-table"><thead><tr><th>Réf.</th><th>Désignation</th><th>Prix devis</th><th>Accordé</th><th>Commandé</th><th>Livré</th><th>Reste à cder</th><th>État</th><th>BC</th></tr></thead>
       <tbody>${c.art.map(ligne).join('')}${c.hors.length?`<tr data-cat="hors"><td colspan="9" style="background:var(--red-light);color:var(--red);font-weight:700;font-size:12px">Commandé hors devis (prix du devis non applicable)</td></tr>`+c.hors.map(ligne).join(''):''}</tbody></table></div>
     <h3 style="font-size:13px;margin:12px 0 6px">📦 BC rattachés (${c.bcs.length})</h3>
-    <div style="display:flex;flex-wrap:wrap;gap:6px">${c.bcs.map(b=>`<button class="btn" style="height:28px;font-size:12px" onclick="closeModal();openBCPanel(${b.ID})">${_escD(f(b,'Title'))} · ${_escD(getStatut(b))}</button>`).join('')||'<span style="font-size:12px;color:var(--text-muted)">Aucun pour l’instant : saisis N° Devis = '+_escD(d.devis)+' sur les BC du client (Traiter ou Compléter le BC).</span>'}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:6px">${c.bcs.map(b=>`<button class="btn" style="height:28px;font-size:12px${c.autreChantier.includes(b)?';border-color:var(--amber);color:#7c2d12':''}" onclick="closeModal();openBCPanel(${b.ID})">${c.autreChantier.includes(b)?'⚠️ ':''}${_escD(f(b,'Title'))} · ${_escD(getChantier(b))} · ${_escD(getStatut(b))}</button>`).join('')||'<span style="font-size:12px;color:var(--text-muted)">Aucun pour l’instant : saisis N° Devis = '+_escD(d.devis)+' sur les BC du client (Traiter ou Compléter le BC).</span>'}</div>
     <div style="display:flex;gap:6px;justify-content:flex-end;margin-top:14px">
       <button class="btn navy" style="height:28px;font-size:12px" onclick="openCorrigerCadre(${id})">✏️ Corriger / ajouter des lignes</button>
       <button class="btn" style="height:28px;font-size:12px" onclick="openTransformerCadre(${id})">📄 Remplacer le devis</button>
@@ -8851,7 +8909,7 @@ function imprimerAccordCadre(id){
   const lib={non:'pas encore commandé',reste:'partiellement',solde:'tout commandé',depasse:'dépassé',hors:'hors devis'};
   const rows=lignes.map(a=>`<tr><td class="m">${e(a.ref)}</td><td>${e(a.des)}</td><td class="r">${a.pu!=null?e(_eur(a.pu)):'—'}</td>
     <td class="r">${a.qte?fq(a.qte):'—'}</td><td class="r">${fq(a.cmd)}</td><td class="r">${fq(a.liv)}</td>
-    <td class="r big">${a.qte?fq(Math.max(0,a.qte-a.cmd)):'—'}</td><td>${lib[_cadreCat(a)]}</td><td class="s">${a.bcs.map(x=>e(x.bc)+' ('+fq(x.q)+')').join(' · ')}</td></tr>`).join('');
+    <td class="r big">${a.qte?fq(Math.max(0,a.qte-a.cmd)):'—'}</td><td>${lib[_cadreCat(a)]}</td><td class="s">${a.bcs.map(x=>(x.type==='enl'?'🚚 ':'')+e(x.bc)+' ('+fq(x.q)+(x.l!==x.q?' · liv '+fq(x.l):'')+')').join(' · ')}</td></tr>`).join('');
   const html=`<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Accord-cadre ${e(d.devis)}</title><style>
     body{font-family:Arial,Helvetica,sans-serif;color:#111;margin:18px 22px;font-size:12px}
     h1{font-size:19px;margin:0 0 2px}.sub{color:#444;margin-bottom:10px;line-height:1.5}
@@ -9033,6 +9091,7 @@ async function verifierCadreTraiter(item,numDevis,rows){
   if(!d)return true;
   const c=consoCadre(cad,d,item.ID);
   const idx=new Map(c.art.map(a=>[_rcRef(a.ref),a]));
+  c.art.forEach(a=>(a.alias||[]).forEach(r=>idx.set(r,a)));
   const q=new Map();rows.forEach(r=>{if(r.ref&&r.qte>0)q.set(_rcRef(r.ref),(q.get(_rcRef(r.ref))||0)+r.qte);});
   const al=[];
   q.forEach((qc,ref)=>{
