@@ -1562,6 +1562,7 @@ function arcCellHtml(a){
   if(/prix/.test(a.etat))p.push(`<span class="arc-b ko" title="Prix confirmé par le fournisseur sur l’ARC">ARC ${a.pa!=null?arcPx(a.pa):'?'}</span>${a.d!=null?`<div class="arc-d ${a.d>0?'up':'down'}">${a.d>0?'+':''}${fmtN(a.d,2)} €${a.pct!=null?` · ${a.pct>0?'+':''}${fmtN(a.pct,1)} %`:''}${a.impact!=null?` <b>(${a.impact>0?'+':''}${fmtN(a.impact,2)} €)</b>`:''}</div>`:''}`);
   if(/qte/.test(a.etat))p.push(`<span class="arc-b warn">qté ARC ${a.qa!=null?fmtQ(a.qa):'?'}</span>`);
   if(a.etat==='mtt')p.push('<span class="arc-b warn">montant ARC différent</span>');
+  if(/lire/.test(a.etat))p.push('<span class="arc-b warn" title="ARC scanné : les chiffres de cette ligne n’ont pas pu être lus. Regarde le PDF.">ARC illisible : à vérifier</span>');
   if(rt)p.push(rt);
   return `<td class="arc-c">${p.join('')}</td>`;
 }
@@ -4969,6 +4970,33 @@ function arcConvMetre(o,row){
     if(!(unite&&lg!=null&&Math.abs(o.qa/lg-Math.round(o.qa/lg))<0.02))return;f=lg;}
   o.conv={f,qa:o.qa,pa:o.pa};o.qa=Math.round(o.qa/f*1000)/1000;o.pa=Math.round(o.pa*f*10000)/10000;
 }   // Image n'accepte que 15 caractères pour la réf. fournisseur d'un article
+// ── ARC lu par OCR : les coches au stylo du fournisseur collent des chiffres et mangent les virgules (12,47 ✓ → « 1247 », 16,07 ✓ → « 16074 »).
+// Chaque nombre a plusieurs lectures possibles ; on garde le trio quantité × prix = montant le plus simple, et le plus proche du BC.
+function arcOcrCands(t){
+  const raw=String(t||'');if(/[a-zA-Z]{2,}|\dx\d|\//.test(raw))return [];
+  const s=raw.replace(/[^\d,.]/g,'').replace(/\.(?=\d{3}\b)/g,'');if(!/\d/.test(s))return [];const C=[];const add=(v,cout)=>{if(isFinite(v)&&v>0&&!C.some(c=>Math.abs(c.v-v)<1e-9))C.push({v,cout});};
+  const m=s.match(/^(\d+)[,.](\d+)$/);
+  if(m){const a=+m[1],d=m[2];add(a+(+d.slice(0,2).padEnd(2,'0'))/100,0);if(d.length>2)add(a+(+d.slice(0,2))/100,1);if(d.length===1)add(a,1.5);
+    if(m[1].length>=2)add(+m[1].slice(1)+(+d.slice(0,2).padEnd(2,'0'))/100,1.5);}
+  else if(/^\d+$/.test(s)){add(+s,0);if(s.length>=3)add(+s/100,1);if(s.length>=4)add(+s.slice(0,-1)/100,1.5);if(s.length>=2)add(+s.slice(0,-1),1.5);}
+  return C;
+}
+function arcLireOcr(row,refs,qb,pb,mb){
+  const T=row.items.map(it=>it.s).filter(t=>!refs.includes(arcNorm(t)));
+  const N=T.map(arcOcrCands).map((C,i)=>({i,C})).filter(x=>x.C.length);
+  let best=null;
+  for(let a=0;a<N.length;a++)for(let b=a+1;b<N.length;b++)for(let k=b+1;k<N.length;k++)
+    for(const q of N[a].C)for(const p of N[b].C)for(const m of N[k].C){
+      if(Math.abs(q.v*p.v-m.v)>Math.max(0.02,m.v*0.0005))continue;
+      const sc=q.cout+p.cout+m.cout-(qb&&Math.abs(q.v-qb)<0.001?2:0)-(pb&&Math.abs(p.v-pb)<0.006?1:0)-(mb&&Math.abs(m.v-mb)<0.02?2:0)+(N.length-1-k)*0.1
+        // ordre de grandeur : un montant 100 fois trop grand (virgule perdue) n'est pas plausible
+        +(mb?Math.min(3,Math.abs(Math.log10(m.v/mb))*3):0)+(pb?Math.min(3,Math.abs(Math.log10(p.v/pb))*2):0)+(qb?Math.min(3,Math.abs(Math.log10(q.v/qb))*2):0);
+      if(!best||sc<best.sc)best={sc,qa:q.v,pa:p.v,ma:m.v};}
+  if(best)return best;
+  // pas de trio cohérent : si un des montants lus est celui du BC, la ligne est confirmée telle quelle
+  if(mb&&N.some(x=>x.C.some(c=>Math.abs(c.v-mb)<0.02)))return {qa:qb,pa:pb,ma:mb,partiel:true};
+  return null;
+}
 function arcAnalyse(pages,c){
   const rows=pages.flat();const txt=rows.map(cmdTxt);
   const nbCar=txt.join('').length;
@@ -5027,12 +5055,15 @@ function arcAnalyse(pages,c){
       const K=[l.Title,l.Ref_2].map(x=>coeur(arcNorm(x).replace(/[^A-Z0-9]/g,''))||coeur(String(x||'').trim())).filter(Boolean);
       if(K.length){const C=[];rows.forEach((row,i)=>{if(pris.has(i))return;const it=row.items.find(it=>{const t=String(it.s).split(/\s+/)[0];const k=coeur(t)||coeur(t.replace(/[.\/]/g,''));return k&&K.includes(k);});if(it)C.push([i,String(it.s).split(/\s+/)[0]]);});
         if(C.length===1){idx=C[0][0];variante=C[0][1];refs.push(arcNorm(variante));}}}
+    if(idx<0&&r.ocr){const k=arcNorm(l.Title);if(k.length>=5){const C=[];rows.forEach((row,i)=>{if(pris.has(i)||!row.items.length)return;const n=arcNorm(row.items[0].s);if(n.length>k.length&&n.length<=k.length+2&&n.startsWith(k))C.push([i,row.items[0].s]);});
+      if(C.length===1){idx=C[0][0];refs.push(arcNorm(C[0][1]));}}}
     if(idx>=0)toks.forEach(t=>{if(!refs.includes(t))refs.push(t);});
     const qb=l.Quantite,mb=l.Montant_HT,pb=l.Prix_Unitaire!=null?l.Prix_Unitaire*(1-(l.Remise||0)/100):(mb!=null&&qb?mb/qb:null);
     const o={id:l.ID,ref:l.Title,ref2:l.Ref_2||'',des:l.Designation||'',qb,pb,mb,trouve:idx>=0,tronque,variante,qa:null,pa:null,ma:null,ecarts:[]};
     if(idx>=0){
       pris.add(idx);const {ns}=lireLigne(rows[idx],refs);
-      if(ns.length){
+      if(r.ocr){const x=arcLireOcr(rows[idx],refs,qb,pb,mb);if(x){o.qa=x.qa;o.pa=x.pa;o.ma=x.ma;o.ocrPartiel=!!x.partiel;}else{o.ocrIllisible=true;o.ecarts.push('lire');}}
+      else if(ns.length){
         const ma=ns[ns.length-1];let best=null;
         // paires quantité × prix = montant ; on garde celle qui colle le mieux au BC, après conversion mètre → pièce s'il y a lieu
         for(let a=0;a<ns.length-1;a++)for(let b=0;b<ns.length-1;b++){if(a===b||!ns[a]||!ns[b])continue;const q=ns[a],p=ns[b];
@@ -5104,7 +5135,7 @@ function arcResume(r){
   if(r.conforme){p.push('conforme au BC');if(arrTxt)p.push(arrTxt);}
   else{
     if(!r.numTrouve)p.push('notre n° de commande absent de l’ARC');
-    r.lignes.filter(l=>l.ecarts.length).forEach(l=>{const x=[];if(l.ecarts.includes('qte'))x.push(`qté ${fmtN(l.qa,2)} au lieu de ${fmtN(l.qb,2)}`);if(l.ecarts.includes('prix'))x.push(`prix ${arcPx(l.pa)} au lieu de ${arcPx(l.pb)}`);if(l.ecarts.includes('mtt'))x.push(`montant ${arcEur(l.ma)} au lieu de ${arcEur(l.mb)}`);p.push(`${l.ref} ${x.join(', ')}`);});
+    r.lignes.filter(l=>l.ecarts.length).forEach(l=>{const x=[];if(l.ecarts.includes('lire'))x.push('illisible sur l’ARC scanné, à vérifier');if(l.ecarts.includes('qte'))x.push(`qté ${fmtN(l.qa,2)} au lieu de ${fmtN(l.qb,2)}`);if(l.ecarts.includes('prix'))x.push(`prix ${arcPx(l.pa)} au lieu de ${arcPx(l.pb)}`);if(l.ecarts.includes('mtt'))x.push(`montant ${arcEur(l.ma)} au lieu de ${arcEur(l.mb)}`);p.push(`${l.ref} ${x.join(', ')}`);});
     r.lignes.filter(l=>!l.trouve).forEach(l=>p.push(`${l.ref} absent de l’ARC`));
     r.enPlus.filter(x=>x.ma).forEach(x=>p.push(`${x.ref} en plus sur l’ARC (${arcEur(x.ma)})`));
     if(arrTxt)p.push(arrTxt);
