@@ -3628,17 +3628,47 @@ async function _brouillonOutlook({docs,objet,corps,to,nomEml}){
 // portant le tampon du client et la mention « reçu conforme » (date + signature).
 const FACTOR_SEUIL_TTC=7000;   // seuil BPCE, comparé au TTC
 const FACTOR_TVA=0.085;        // TVA Guadeloupe — montant BC stocké en HT
-// Clients concernés : liste à fournir par Monique. Tant qu'elle est vide, TOUS les clients sont concernés.
-// Format : noms tels qu'ils apparaissent dans le dashboard, ex. ['AQUA TP','GETELEC TP SAINT MARTIN']
-const FACTOR_CLIENTS=[];
+// Clients cédés à BPCE Factor : fichier « Fichiers_clients_BPCE.xlsx » de Monique (15/12/2026, 102 clients).
+// Noms tels qu'exportés d'Image (parfois tronqués : « ANTRAS ANTILLES TRAVAUX SPECIA »).
+// Liste vide = tous les clients concernés.
+const FACTOR_CLIENTS=[
+  "Clients BPCE", "3 B LOCATION", "ACOA ENVIRONNEMENT", "AGENCE DES TRAVAUX", "ANTRAS ANTILLES TRAVAUX SPECIA", "AQUA TP",
+  "AQUA TP CONSEIL DEPARTEMENTAL", "AQUA TP/CAP EXCELLENCE", "BESCOS TP", "BETON MOBILE JANKY", "BSE", "BTPM SARL",
+  "CAP EXCELLENCE", "COLAS GUADELOUPE", "COMPTOIR ELECTRIQUEFRANCAIS", "COTRAM ASSAINISSEMENT", "CT2P-CARAIBEENNE DETRAVA", "DCT",
+  "DODIN GUADELOUPE SNC", "E.D.T.", "E.GADDARKHAN & FILSSAS", "E.T.P.L.", "EAU D EXCELLENCE", "EDT BTP",
+  "EIFFAGE ENERGIE GUADELOUP", "EIFFAGE TP", "ENTREPRISE LADINE", "ENTREPRISE MOUGET", "ENTREPRISE NELSON", "ETPP",
+  "ETRAVE SARL", "EUROBAT 2000", "FPRB", "G.E.T. SARL", "G.T.DOM", "GENERALE DES EAUX",
+  "GETELEC GUADELOUPE SAS", "GETELEC TP SAINT MARTIN", "GETELEC TP SAS", "GRAND SUD CARAIBE", "GTP", "ICM-INGENIERIE CONSTR MOD",
+  "JPN BTP", "KARUKERA VRD", "KARUKER'O", "LA RIVERIA DU LEVANT", "MAIRIE DU LAMENTIN", "NANTAISE DES EAUX SERVICES",
+  "NANTAISE DES EAUX SERVICES MG", "NOBAT SARL", "ODYSSI EAU", "OMNI SARL", "PRO-TP", "RAZEL-BEC",
+  "REGIE DES EAUX T/R SER ASSAINI", "REGIE DES EAUX TROIS/RIVIERES", "RENOC ASSAINISSEMENT", "RENOC EAU", "RTA SARL", "S.C.T.P",
+  "S.E.C.A.T", "S.R.T.", "S.T.P.B.", "S.T.V.D.", "SAINT BARTH CONSTRUCTION", "SARL BBTP",
+  "SARL PLASSE RCS", "SAS TRAPEG", "SAUR GUADELOUPE", "SAUR MARTINIQUE", "SAUR SAINT  MARTIN SASU", "SAUR SAINT BARTHELEMY",
+  "SECHE ECO SERVICES", "SERT", "SETAMAG IMMOBILIER", "SGAE", "SMDS", "SNC 3 B LOCATION",
+  "SOCIETE ANTILLAISE DE GRANULAT", "SOGEDO GUADELOUPE", "SOGETRA", "SOGUA TTP", "SOPSA TP", "SOTRADOM",
+  "SPEED VILLA DOM", "STE DE TVX PUBLICS COTE /", "STE MODERNE DE BATIMENT", "STPAG", "SYNDICAT MIXTE DE LA RIVIERE D", "T.P. ISAAC",
+  "THELEMAQUE MARTEL", "TPIC", "TRABAGEC SARL", "TRANORD", "TRANS-RAMA", "TRIO TERRASSEMENT TRAVAUX",
+  "TVX INDUSTRIELS GPE(T.I.G", "VFTP SASU", "VORDE SARL", "W.S.G", "WICAN", "XERIA"];
+// Rapprochement prudent : sigles et noms courts (DCT, GTP, BSE…) doivent être égaux,
+// pas seulement contenus dans un autre nom.
+const _factCompact=s=>normNom(s).replace(/[.\/]/g,'').replace(/(^|\s)(sas|sasu|sarl|snc|eurl|sa|ste|societe)(?=\s|$)/g,' ').replace(/[^a-z0-9]/g,'');   // formes juridiques ignorées : « SAS TRAPEG » = « TRAPEG »
+function factorClientListe(nom){
+  const c=normNom(nom),cc=_factCompact(nom);if(!cc)return null;
+  return FACTOR_CLIENTS.find(x=>{const n=normNom(x),nc=_factCompact(x);if(!nc)return false;
+    if(cc===nc)return true;
+    if(nc.length>=14&&cc.length>=14&&(cc.startsWith(nc)||nc.startsWith(cc)))return true;   // nom tronqué par Image
+    return nc.length>=6&&n.includes(' ')&&(' '+c+' ').includes(' '+n+' ')               // « AQUA TP » dans « AQUA TP CONSEIL… »
+    // « SOGEDO » / « COLAS » = début de « SOGEDO GUADELOUPE » / « COLAS GUADELOUPE »
+    ||cc.length>=5&&!c.includes(' ')&&!/^(entreprise|mairie|regie|syndicat|agence|generale)$/.test(c)&&n.startsWith(c+' ');
+  })||null;
+}
 function factorTTC(item){return montantBC(item)*(1+FACTOR_TVA);}
 function factorConcerne(item){
   if(!item)return false;
   if(!String(f(item,nFCKey())||'').trim())return false;
   if(factorTTC(item)<=FACTOR_SEUIL_TTC)return false;
   if(!FACTOR_CLIENTS.length)return true;
-  const c=normNom(getClient(item));
-  return FACTOR_CLIENTS.some(x=>{const n=normNom(x);return n&&(c===n||c.includes(n));});
+  return !!factorClientListe(getClient(item));
 }
 function _factorBLs(item){
   return [...new Set(String(f(item,'N_x00b0_BL')||'').split(/[^0-9A-Za-z-]+/).map(x=>x.trim()).filter(x=>/^\d{5,}$/.test(x)))];
