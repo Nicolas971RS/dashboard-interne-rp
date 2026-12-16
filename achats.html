@@ -357,6 +357,9 @@ input.dfr-ko{border:1.5px solid #e53935!important;background:#fff5f5!important}
 fieldset.lockfs{border:0;padding:0;margin:0;min-width:0}
 fieldset.lockfs input,fieldset.lockfs select,fieldset.lockfs textarea{background:#f6f7f9;color:var(--text-secondary)}
 fieldset.lockfs .btn{display:none}
+#fiche.verrou .fiche-body input,#fiche.verrou .fiche-body select,#fiche.verrou .fiche-body textarea,#fiche.verrou .fiche-body button:not(.vr-ok){pointer-events:none;opacity:.6}#fiche.verrou #btnSave{display:none}
+.vr-ban{background:#fef2f2;border:2px solid #dc2626;color:#7f1d1d;border-radius:10px;padding:10px 14px;margin:0 0 14px;font-size:14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.vr-warn{background:#fff7ed;border:2px solid #f59e0b;color:#7c2d12}
 .lock-ban{background:#fff7e6;border:1px solid #f3d19c;color:#7a4b00;border-radius:10px;padding:10px 14px;margin-bottom:14px;font-size:13px}
 .detail-tg{margin:4px 0 14px}
 
@@ -1248,8 +1251,8 @@ function openFiche(id){
   const wa={...a};DATE_FIELDS.forEach(f=>wa[f]=dk(a,f));
   W={id,a:wa,aOrig:{...wa},lines:linesOf(id).sort((x,y)=>(x.Type_Ligne==='Frais')-(y.Type_Ligne==='Frais')||x.ID-y.ID).map(l=>({...l,_k:++_k,_st:''})),dirty:false,autoEP:!a.Date_Entrepot_Prevue||(!!a.ETA_Port&&dk(a,'Date_Entrepot_Prevue')===addDays(dk(a,'ETA_Port'),param('DELAI_PORT_ENTREPOT_J'))),att:null};
   rxQteCharger(prev);
-  renderFiche();$('ovFiche').classList.add('open');document.body.style.overflow='hidden';
-  loadAttachments();
+  renderFiche();$('ovFiche').classList.add('open');document.body.style.overflow='hidden';$('fiche').classList.remove('verrou');
+  loadAttachments();dosOuvrirVerrou(id);
   if(typeof nomsDossier==='function'&&!FAC_NOMS&&W.lines.some(l=>l.N_Facture))nomsDossier().then(()=>{if(W&&W.id===id){renderLines();refreshComputed();}}).catch(()=>{});
 }
 async function loadAttachments(){
@@ -1259,7 +1262,7 @@ async function loadAttachments(){
 }
 async function closeFiche(force){
   if(!force&&W&&W.dirty){const ok=await showConfirm('Modifications non enregistrées','Tu as des modifications non enregistrées dans ce dossier. Les abandonner ?','Abandonner','danger');if(!ok)return;}
-  W=null;$('ovFiche').classList.remove('open');$('fiche').innerHTML='';document.body.style.overflow='';
+  dosLibererVerrou();W=null;$('ovFiche').classList.remove('open');$('fiche').innerHTML='';$('fiche').classList.remove('verrou');document.body.style.overflow='';
 }
 function fField(label,f,opts={}){
   const v=W.a[f]??'';const cls=['f'];if(opts.auto)cls.push('auto');if(opts.req)cls.push('req');
@@ -1269,9 +1272,63 @@ function fField(label,f,opts={}){
   else input=`<input data-h="${f}" type="${opts.type||'text'}" value="${esc(v)}" ${opts.list?`list="${opts.list}"`:''} placeholder="${esc(opts.ph||'')}">`;
   return `<div class="${cls.join(' ')}" ${opts.span?`style="grid-column:span ${opts.span}"`:''}><label>${label}</label>${input}${opts.help?`<div class="help">${opts.help}</div>`:''}</div>`;
 }
+// ═══ DEUX PERSONNES DANS LE MÊME DOSSIER ═══
+// A. Cadenas : « ouvert par X » noté sur le dossier (Verrou_Par / Verrou_Le), rafraîchi toutes les 2 min, expiré après 15 min sans signe de vie.
+// B. Filet : avant d'enregistrer, on relit le dossier ; s'il a été modifié par quelqu'un d'autre depuis l'ouverture, on bloque.
+const VR_MIN=15,VR_PULSE=2*60*1000;let VR_COLS=true;
+const moiNom=()=>sessionStorage.getItem('user_name')||'Inconnu';
+async function dosLire(id){
+  if(DEMO)return null;
+  const sel=VR_COLS?'ID,Modified,Verrou_Par,Verrou_Le,Editor/Title':'ID,Modified,Editor/Title';
+  try{return (await spFetch('Arrivages',`$select=${sel}&$expand=Editor&$filter=ID eq ${id}`))[0]||null;}
+  catch(e){if(VR_COLS){VR_COLS=false;console.warn('[verrou] colonnes Verrou_Par / Verrou_Le absentes : seul le contrôle à l’enregistrement est actif');return dosLire(id);}throw e;}
+}
+async function dosEcrireVerrou(id,par){
+  if(DEMO||!VR_COLS)return;
+  await fetch(`${listUrl('Arrivages')}(${id})`,{method:'POST',keepalive:true,headers:{...H_JSON(),'X-HTTP-Method':'MERGE','IF-MATCH':'*'},body:JSON.stringify({Verrou_Par:par||null,Verrou_Le:par?new Date().toISOString():null})});
+}
+const vrFrais=it=>it&&it.Verrou_Par&&it.Verrou_Le&&(Date.now()-new Date(it.Verrou_Le).getTime())<VR_MIN*60000;
+async function dosOuvrirVerrou(id,forcer){
+  if(DEMO||!W||W.id!==id)return;
+  try{
+    const it=await dosLire(id);if(!W||W.id!==id||!it)return;
+    const autre=vrFrais(it)&&it.Verrou_Par!==moiNom()&&!forcer;
+    if(autre){W.verrouAutre={par:it.Verrou_Par,le:it.Verrou_Le};W.modLast=it.Modified;renderFiche();renderLines&&renderLines();refreshComputed&&refreshComputed();$('fiche').classList.add('verrou');return;}
+    if(forcer&&vrFrais(it)&&it.Verrou_Par!==moiNom())W.verrouPris={par:it.Verrou_Par};
+    await dosEcrireVerrou(id,moiNom());
+    const it2=await dosLire(id);if(!W||W.id!==id)return;W.modLast=it2?it2.Modified:it.Modified;
+    const etait=!!W.verrouAutre;W.verrouAutre=null;$('fiche').classList.remove('verrou');if(etait){renderFiche();renderLines&&renderLines();refreshComputed&&refreshComputed();}
+    clearInterval(W.vrT);W.vrT=setInterval(()=>dosPouls(id),VR_PULSE);
+  }catch(e){console.warn('[verrou]',e);}
+}
+// toutes les 2 min : on garde le cadenas, et on voit si quelqu'un a pris la main ou modifié le dossier
+async function dosPouls(id){
+  if(!W||W.id!==id){return;}
+  try{
+    const it=await dosLire(id);if(!W||W.id!==id||!it)return;
+    if(VR_COLS&&vrFrais(it)&&it.Verrou_Par!==moiNom()){clearInterval(W.vrT);W.verrouAutre={par:it.Verrou_Par,le:it.Verrou_Le,pris:true};renderFiche();renderLines&&renderLines();refreshComputed&&refreshComputed();$('fiche').classList.add('verrou');return;}
+    if(W.modLast&&it.Modified!==W.modLast&&(it.Editor&&it.Editor.Title)!==moiNom()){W.conflit={par:(it.Editor&&it.Editor.Title)||'quelqu’un',le:it.Modified};const b=$('vrConflit');if(!b){renderFiche();renderLines&&renderLines();refreshComputed&&refreshComputed();}}
+    await dosEcrireVerrou(id,moiNom());const it2=await dosLire(id);if(W&&W.id===id&&it2&&!W.conflit)W.modLast=it2.Modified;
+  }catch(e){console.warn('[verrou]',e);}
+}
+function dosLibererVerrou(){if(!W||DEMO)return;clearInterval(W.vrT);if(!W.verrouAutre&&VR_COLS)dosEcrireVerrou(W.id,null).catch(()=>{});}
+window.addEventListener('beforeunload',()=>{try{dosLibererVerrou();}catch(e){}});
+function dosBandeau(){
+  if(!W)return '';
+  const h=d=>{try{return new Date(d).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});}catch(e){return '';}};
+  if(W.verrouAutre)return `<div class="vr-ban">🔒 <div style="flex:1"><b>${esc(W.verrouAutre.par)}</b> ${W.verrouAutre.pris?'a pris la main sur ce dossier':'est dans ce dossier'} depuis ${h(W.verrouAutre.le)}. Tu le vois en <b>lecture seule</b>${W.verrouAutre.pris?' : tes modifications non enregistrées ne pourront pas être enregistrées':''}.</div>
+    <button class="btn sm vr-ok" onclick="dosRecharger()">↻ Réessayer</button><button class="btn sm danger vr-ok" onclick="dosForcer()">Ouvrir quand même</button></div>`;
+  if(W.conflit)return `<div class="vr-ban vr-warn" id="vrConflit">⚠️ <div style="flex:1"><b>${esc(W.conflit.par)}</b> a modifié ce dossier à ${h(W.conflit.le)} pendant que tu étais dedans. Recharge-le avant d’enregistrer, sinon tu écraserais son travail.</div><button class="btn sm vr-ok" onclick="dosRecharger()">↻ Recharger le dossier</button></div>`;
+  if(W.verrouPris)return `<div class="lock-ban">Tu as pris la main sur ce dossier alors que <b>${esc(W.verrouPris.par)}</b> était dedans : préviens-le(la).</div>`;
+  return '';
+}
+async function dosRecharger(){if(!W)return;const id=W.id;if(W.dirty&&!await showConfirm('Recharger le dossier','Tes modifications non enregistrées seront perdues. Recharger quand même ?','Recharger','danger'))return;clearInterval(W.vrT);busyOn('Rechargement…');try{await loadAll();}finally{busyOff();}W=null;openFiche(id);}
+async function dosForcer(){if(!W||!W.verrouAutre)return;
+  if(!await showConfirm('Ouvrir quand même',`<b>${esc(W.verrouAutre.par)}</b> est peut-être en train de travailler sur ce dossier. Si vous enregistrez tous les deux, l’un écrasera l’autre. Préviens-le(la) avant.`,'Ouvrir quand même','danger'))return;
+  await dosOuvrirVerrou(W.id,true);renderFiche();renderLines&&renderLines();refreshComputed&&refreshComputed();}
 function renderFiche(){
   const a=W.a;const c=ctrlInfo(W.lines);
-  const LOCK=STATUTS_VERROU.includes(a.Statut);const VUE_F=(a.Statut==='À valider Fabrice'&&typeof estValideur==='function'&&estValideur())||(typeof lectureSeule==='function'&&lectureSeule());W.lecture=VUE_F;
+  const LOCK=STATUTS_VERROU.includes(a.Statut);const VUE_F=(a.Statut==='À valider Fabrice'&&typeof estValideur==='function'&&estValideur())||(typeof lectureSeule==='function'&&lectureSeule());W.lecture=VUE_F||!!W.verrouAutre;
   $('fiche').innerHTML=`
   <div class="fiche-head"><button class="x" title="Fermer (Échap)" onclick="closeFiche()">✕</button>
     <h2>🚢 <span id="fTitle">${esc(a.Title||'Nouveau dossier')}</span> <span id="fStatut">${statutBadge(statutAuto(a))}</span></h2>
@@ -1279,7 +1336,7 @@ function renderFiche(){
   </div>
   <div class="fiche-body">
     <div>
-${VUE_F?`      <div class="card" id="cardVal"><div class="card-h"><h3>🧮 Revient à appliquer — validation Fabrice</h3></div><div class="card-b" id="valBox"></div></div>
+${dosBandeau()}${VUE_F?`      <div class="card" id="cardVal"><div class="card-h"><h3>🧮 Revient à appliquer — validation Fabrice</h3></div><div class="card-b" id="valBox"></div></div>
       <div class="detail-tg"><button class="btn sm" onclick="toggleDetail()" id="btnDetail">👁 Voir le détail du dossier (lecture seule)</button></div>
       <div id="detailBox" style="display:none"><fieldset disabled class="lockfs">      <div class="card acc" id="accIdent"><div class="card-h" data-acc="accIdent"><h3>📋 Identification et dates</h3><span class="chev">▾</span></div><div class="card-b">
         <div class="fgrid">
@@ -2841,11 +2898,16 @@ let SAVING=false;
 const STATUTS_VERROU=['À valider Fabrice','Validé','Clôturé'];
 function toggleDetail(){const d=$('detailBox'),b=$('btnDetail');if(!d)return;const o=d.style.display==='none';d.style.display=o?'':'none';b.textContent=o?'🙈 Masquer le détail':'👁 Voir le détail du dossier (lecture seule)';}
 async function saveFiche(){
+  if(W&&W.verrouAutre){toast('🔒 '+W.verrouAutre.par+' est dans ce dossier : enregistrement impossible','ko');return;}
   if(W&&W.lecture)return;
   if(!W||SAVING)return;
   const bad=W.lines.filter(l=>l._st!=='del'&&LINE_NUM.some(f=>l['_bad_'+f]));
   if(bad.length){toast(`🔴 ${bad.length} ligne(s) contiennent un montant illisible (en rouge). Corrige-les avant d'enregistrer.`,'ko');return;}
   if(!String(W.a.Title||'').trim()){toast('🔴 La référence du dossier est obligatoire.','ko');return;}
+  if(W.verrouAutre){toast('🔒 '+W.verrouAutre.par+' est dans ce dossier : enregistrement impossible','ko');return;}
+  if(!DEMO&&W.modLast){try{const it=await dosLire(W.id);
+    if(it&&it.Modified!==W.modLast&&(it.Editor&&it.Editor.Title)!==moiNom()){W.conflit={par:(it.Editor&&it.Editor.Title)||'quelqu’un',le:it.Modified};renderFiche();renderLines&&renderLines();refreshComputed&&refreshComputed();
+      toast(`🔴 ${W.conflit.par} a modifié ce dossier pendant que tu étais dedans : recharge-le avant d’enregistrer`,'ko');return;}}catch(e){console.warn('[verrou]',e);}}
   SAVING=true;const btn=$('btnSave');btn.disabled=true;btn.textContent='Enregistrement…';
   try{
     for(const l of W.lines.filter(x=>x._st==='del'&&x.ID))await spDelete('Lignes_Arrivage',l.ID,DATA.lig.find(x=>x.ID===l.ID));
@@ -2860,7 +2922,7 @@ async function saveFiche(){
     body.Total_VM=r2(c.vm);body.Total_CIF=r2(c.cif);body.Total_Frais=r2(c.frais);body.Coef_Reel=c.coef;
     await spPatch('Arrivages',W.id,body,DATA.arr.find(x=>x.ID===W.id));
     await loadAll();
-    const id=W.id;W.dirty=false;openFiche(id);
+    const id=W.id;W.dirty=false;clearInterval(W.vrT);openFiche(id);
     toast('✓ Dossier enregistré','ok');
   }catch(e){
     toast('🔴 Enregistrement interrompu : '+e.message+' — recharge le dossier pour vérifier ce qui a été enregistré.','ko');
