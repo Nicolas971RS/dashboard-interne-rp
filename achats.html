@@ -4956,6 +4956,10 @@ async function cmdRangees(buf,sansOcr){
     rows.sort((a,b)=>b.y-a.y);rows.forEach(r=>r.items.sort((a,b)=>a.x-b.x));
     pages.push(rows);
   }
+  // texte « espacé » (CLAIRE SOLUTIONS : « 4 2 , 4 5 », « V F R 2 0 ») : on recolle les lettres ; « 2 / U » (quantité / unité) → 2
+  pages.forEach(rows=>rows.forEach(r=>r.items.forEach(it=>{const t=String(it.s||'');const T=t.split(' ');
+    if(T.length>=3&&T.filter(x=>x.length<=1).length>=T.length*0.6&&T.every(x=>x.length<=3))it.s=T.join('');
+    const q=it.s.match(/^(\d+(?:[.,]\d+)?)\/(U|PI|PCE|PC|M|ML|KG|L)$/i);if(q)it.s=q[1];})));
   if(nCar<80&&!sansOcr){try{busyOn('Document en image : lecture des caractères (OCR)…');const P=await cmdRangeesOcr(doc);busyOff();return P;}catch(e){busyOff();console.warn('[OCR]',e);}}
   return pages;
 }
@@ -5181,6 +5185,8 @@ function arcAnalyse(pages,c){
       const tolP=o.conv?(o.conv.paquet?Math.max(0.0005,pb*0.005):Math.max(0.02,pb*0.002)):Math.max(0.01,pb*0.001),tolM=o.conv?Math.max(0.05,(mb||0)*0.002):0.05;
       // Image arrondit le prix d'achat à 2 décimales (0,0656 devient 0,07) : si le prix ARC arrondi = prix BC, ce n'est pas un écart de prix ;
       // on garde la différence de montant pour l'afficher (c'est ce qui sera facturé)
+      // un prix ou un montant à 0 sur l'ARC est une lecture ratée (colonne vide, scan) : pas un écart de prix
+      if(o.trouve!==false&&pb>0&&(o.pa===0||o.ma===0)){o.pa=null;o.ma=null;if(!o.ecarts.includes('lire'))o.ecarts.push('lire');}
       let arr=o.pa!=null&&pb!=null&&Math.abs(o.pa-pb)>tolP&&Math.abs(Math.round(pb*100)-pb*100)<1e-6&&Math.round(o.pa*100)===Math.round(pb*100);
       // petites différences de centimes (comme pour les factures) : ignorées si la ligne ne bouge pas de plus de ARC_TOL_EUR (1 € par défaut) et que la quantité est la bonne
       let cts=false;
@@ -5197,7 +5203,10 @@ function arcAnalyse(pages,c){
   rows.forEach((row,i)=>{
     if(pris.has(i)||!row.items.length)return;
     // première colonne = n° de position (10, 20…) : la référence est juste après
-    const pos=/^\d{1,3}$/.test(row.items[0].s)&&row.items[1]&&/[A-Z]/i.test(row.items[1].s);const t0=pos?row.items[1].s.replace(/^\*/,''):row.items[0].s;
+    const pos=/^\d{1,3}$/.test(row.items[0].s)&&row.items[1]&&/[A-Z]/i.test(row.items[1].s);
+    // « EIE / VFR20 » (marque / référence) : la référence est après la barre
+    const sl=pos&&row.items[2]&&row.items[2].s==='/'&&row.items[3]?3:-1;
+    const t0=sl>0?row.items[3].s:pos?row.items[1].s.replace(/^\*/,''):row.items[0].s;
     if(!/^[A-Z0-9][A-Z0-9_.\-\/]{1,20}$/i.test(t0)||/^(total|page|date|tva|n°)$/i.test(t0))return;
     const estDate=x=>/^\d{1,2}[.\/-]\d{1,2}[.\/-]\d{2,4}$/.test(x);
     const dec=row.items.filter(it=>/\d,\d{2}/.test(it.s)&&!estDate(it.s)&&arcNum(it.s)!=null);
@@ -5208,7 +5217,7 @@ function arcAnalyse(pages,c){
     if(RX_TOT.some(rx=>rx.test(txt[i]))||/T\.?V\.?A|T\.?T\.?C|base/i.test(txt[i]))return;
     const ns=row.items.filter(it=>!estDate(it.s)).map(it=>arcNum(it.s)).filter(n=>n!=null);
     if(dec.length<2)ns.push(Math.round(qEnt[0]*arcNum(dec[0].s)*100)/100);
-    r.enPlus.push({ref:t0,des:row.items.slice(pos?2:1).filter(it=>arcNum(it.s)==null).map(it=>it.s).join(' '),ma:ns[ns.length-1],_ns:ns,_i:i});
+    r.enPlus.push({ref:t0,des:row.items.slice(sl>0?4:pos?2:1).filter(it=>arcNum(it.s)==null).map(it=>it.s).join(' '),ma:ns[ns.length-1],_ns:ns,_i:i});
   });
   // le fournisseur confirme avec SA référence (APREAU 16CA320-B ↔ BC 10760032) : une ligne absente du BC et une ligne « en plus »
   // de même quantité et même montant (à la tolérance près) sont le même article — seulement si l'appariement est unique
@@ -5222,6 +5231,11 @@ function arcAnalyse(pages,c){
   });
   r.enPlus.forEach(x=>{delete x._ns;delete x._i;});
   r.fraisTxt=txt.filter(t=>ARC_FRAIS.test(t)).map(t=>({t,n:(t.match(/\d[\d\s.]*,\d{2}/g)||[]).map(arcNum).filter(v=>v!=null)}));
+  // pied de page en colonnes (CLAIRE : « FRAIS DE PORT » au-dessus de « 260,00 ») : montant aligné sous l'intitulé
+  r.fraisCol=[];rows.forEach((row,i)=>{const its=row.items;for(let k=0;k<its.length;k++){if(!/^frais$|^port$|^transport$|^emballage$/i.test(its[k].s))continue;
+    const lab=its.slice(k,k+3).map(x=>x.s).join(' ');if(!/port|transport|emballage/i.test(lab))continue;const hx=its[k].x;
+    for(const r2 of rows.slice(i+1,i+3)){const it=r2.items.find(x=>/^\d[\d\s.]*,\d{2}$/.test(x.s)&&Math.abs(x.x-hx)<45);if(it){const v=arcNum(it.s);if(v>0){r.fraisCol.push({lab,v});break;}}}
+    break;}});
   // colonne « Délai » du tableau (CAHORS…) : la date la plus tardive lue sur les lignes d'articles retrouvées
   if(!r.dispo&&txt.some(t0=>{const t=String(t0).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,'');return /delai|expedition|dateprevue/i.test(t)&&/ref|designation|description|quantit|article/i.test(t);})){const D=[...pris].map(i=>arcDate(txt[i])).filter(Boolean).sort();if(D.length)r.dispo=D[D.length-1];}
   const L=r.lignes;
@@ -5240,7 +5254,7 @@ function arcFusion(R,c){
   r.numTrouve=R.some(x=>x.r.numTrouve);
   r.totalHT=U.every(x=>x.r.totalHT!=null)?Math.round(U.reduce((t,x)=>t+x.r.totalHT,0)*100)/100:null;
   const refsBC=new Set(lignes.filter(l=>l.trouve).map(l=>arcNorm(l.ref)));
-  r.fraisTxt=U.flatMap(x=>x.r.fraisTxt||[]);
+  r.fraisTxt=U.flatMap(x=>x.r.fraisTxt||[]);r.fraisCol=U.flatMap(x=>x.r.fraisCol||[]);
   r.enPlus=[];U.forEach(x=>x.r.enPlus.forEach(e=>{if(!refsBC.has(arcNorm(e.ref))&&!r.enPlus.some(y=>arcNorm(y.ref)===arcNorm(e.ref)))r.enPlus.push(e);}));
   r.nbEcarts=lignes.filter(l=>l.ecarts.length).length;r.nbAbsents=lignes.filter(l=>!l.trouve).length;
   arcBilan(r);
@@ -5262,7 +5276,7 @@ function arcBilan(r){
     // frais de port & co. écrits dans le pied de l'ARC (« Frais de port 40,00 ») : ils expliquent le reste
     if(res>tolC&&(r.fraisTxt||[]).some(x=>x.n.some(v=>Math.abs(v-res)<=tolC))){r.fraisPort=res;frais+=res;res=0;}
     r.ecartReste=res;
-  }else r.ecartReste=0;
+  }else{r.ecartReste=0;const fc=(r.fraisCol||[]).reduce((t,x)=>t+x.v,0);if(fc>0){r.fraisPort=fc;frais+=fc;}}
   r.frais=Math.round(frais*100)/100;
   r.conforme=r.numTrouve&&!r.nbEcarts&&!r.nbAbsents&&Math.abs(r.ecartReste)<0.05&&!r.artPlus.some(x=>x.ma);
 }
