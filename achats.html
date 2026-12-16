@@ -9106,7 +9106,7 @@ async function invaLignesDe(sess){
   const ids=sess.map(x=>x.ID),L=[];
   for(let i=0;i<ids.length;i+=15){
     const part=ids.slice(i,i+15),set=new Set(part);
-    const b=await spFetch('Lignes_Scan',`$select=ID,Title,Session_ScanId,Reference_Article,Designation,Quantite_Scannee,Quantite_Abimee,Observation,Modified&$filter=${part.map(x=>'Session_ScanId eq '+x).join(' or ')}&$top=5000`);
+    const b=await spFetch('Lignes_Scan',`$select=ID,Title,Session_ScanId,Reference_Article,Designation,Quantite_Attendue,Quantite_Scannee,Quantite_Abimee,Observation,Modified&$filter=${part.map(x=>'Session_ScanId eq '+x).join(' or ')}&$top=5000`);
     L.push(...b.filter(l=>set.has(n0(l.Session_ScanId))));
   }
   return L;
@@ -9135,7 +9135,7 @@ async function invaConsoPre(camp){
 async function invaCharger(){
   INVA.load=true;renderInventaire();
   try{
-    const S=await spFetch('Sessions_Scan','$select=ID,Title,Numero_BL,Type_Operation,Statut,Magasinier,Repris_Par,Date_Emission,Date_Scan,ID_Arrivage,Conteneur,Fournisseur,Nb_Articles_Scannes,Nb_Ecarts,Modified&$filter=ID_Arrivage lt 0&$top=5000');
+    const S=await spFetch('Sessions_Scan','$select=ID,Title,Numero_BL,Type_Operation,Statut,Magasinier,Repris_Par,Date_Emission,Date_Scan,ID_Arrivage,Conteneur,Fournisseur,Client,Nb_Articles_Scannes,Nb_Ecarts,Modified&$filter=ID_Arrivage lt 0&$top=5000');
     const all=S.map(x=>({...x,Type_Operation:chv(x.Type_Operation),Statut:chv(x.Statut),Magasinier:chv(x.Magasinier),Repris_Par:chv(x.Repris_Par)}))
       .filter(x=>n0(x.ID_Arrivage)<0&&x.Type_Operation===INV_TYPE&&String(x.Conteneur||'').trim());
     INVA.all=all;
@@ -9256,6 +9256,9 @@ function invaVuePrep(){
 const INVA_ETATS={ecart:['Écart','#c62828','#ffebee'],nontrouve:['Pas trouvé','#c62828','#ffebee'],ok:['OK','#2e7d32','#e8f5e9'],rec:['⟳ En recomptage','#e65100','#fff3e0'],noncompte:['Pas encore compté','#546e7a','#eef1f6'],sansfiche:['Pas dans les fiches','#e65100','#fff3e0']};
 function invaVueSuivi(){
   const rows=invaConso(),F=invaFamilles(rows);
+  // Sélection pour Image : par défaut les familles terminées qui ont des lignes à envoyer, sauf celles cochées/décochées à la main
+  if(!INVA.selImg||INVA.selImgCamp!==INVA.camp){INVA.selImg=new Set();INVA.imgTouche=new Set();INVA.selImgCamp=INVA.camp;}
+  F.forEach(f=>{const n=invaEnvoiFam(f.s,rows).n;if(!n){INVA.selImg.delete(f.s.ID);return;}if(!INVA.imgTouche.has(f.s.ID)){if(f.s.Statut===INV_FAIT)INVA.selImg.add(f.s.ID);else INVA.selImg.delete(f.s.ID);}});
   const stockRows=rows.filter(r=>!r.horsStock||r.base);
   const nTot=stockRows.length,nVu=stockRows.filter(r=>r.etat!=='noncompte'&&r.etat!=='sansfiche'&&r.etat!=='rec').length;
   const fini=F.filter(f=>f.s.Statut===INV_FAIT).length;
@@ -9272,13 +9275,15 @@ function invaVueSuivi(){
   if(nSans)h+=`<div class="inv-warn">⚠️ ${nSans} article(s) ont du stock dans Image mais ne sont dans aucune fiche (stock apparu après la préparation). ${invaPeut()?'<button class="btn sm" id="invCompleter">➕ Les ajouter aux fiches</button>':''}</div>`;
   // Familles
   h+=`<div class="card"><div class="card-h"><h3>📁 Familles — ${esc(INVA.camp)}</h3><div style="display:flex;gap:6px;flex-wrap:wrap">
-    <button class="btn sm" id="invXlsx">📥 Export Excel</button><button class="btn sm" id="invPrint">🖨 Imprimer le résultat</button><button class="btn sm" id="invVierge" title="Feuilles papier par famille, en secours si un appareil tombe en panne">🖨 Feuilles vierges</button>
+    ${invaPeut()?`<button class="btn sm primary" id="invImage" title="Fichier à 2 colonnes (Référence, Quantité) des familles cochées, à envoyer à Stratégie par ticket">📤 Fichier pour Image (${INVA.selImg?INVA.selImg.size:0})</button>`:''}<button class="btn sm" id="invXlsx">📥 Export Excel</button><button class="btn sm" id="invPrint">🖨 Imprimer le résultat</button><button class="btn sm" id="invVierge" title="Feuilles papier par famille, en secours si un appareil tombe en panne">🖨 Feuilles vierges</button>
     ${invaPeut()?'<button class="btn sm" id="invNouv">🆕 Nouvelle campagne</button><button class="btn sm danger" id="invSuppr">🗑 Supprimer la campagne</button>':''}</div></div>
-    <div class="card-b" style="padding:0"><div class="tblwrap"><table class="inv-t"><thead><tr><th>Famille</th><th>État</th><th>Compteurs</th><th style="width:180px">Avancement</th><th class="r">Écarts</th><th class="r">Écart €</th><th></th></tr></thead><tbody>
+    <div class="card-b" style="padding:0"><div class="tblwrap"><table class="inv-t"><thead><tr>${invaPeut()?'<th title="Familles à mettre dans le prochain fichier pour Image">📤</th>':''}<th>Famille</th><th>État</th><th>Compteurs</th><th style="width:180px">Avancement</th><th class="r">Écarts</th><th class="r">Écart €</th><th>Envoi Image</th><th></th></tr></thead><tbody>
     ${F.map(f=>{const st=f.s.Statut,pct=f.total?Math.round(f.faits/f.total*100):0;
       const chip=st===INV_FAIT?`<span class="inv-chip ok">✓ terminée${f.s.Repris_Par||f.s.Magasinier?' · '+esc(f.s.Repris_Par||f.s.Magasinier):''}</span>`:(st==='En cours de scan'||f.noms.length)?'<span class="inv-chip cours">🔄 en cours</span>':'<span class="inv-chip libre">libre</span>';
-      return `<tr><td><b>${esc(invaLib(f.s))}</b></td><td>${chip}${f.rec?` <span class="inv-chip rec">⟳ ${f.rec}</span>`:''}</td><td>${esc(f.noms.join(', ')||'—')}</td>
+      const ei=invaEnvoiFam(f.s,rows);
+      return `<tr>${invaPeut()?`<td><input type="checkbox" data-invimg="${f.s.ID}" ${INVA.selImg.has(f.s.ID)?'checked':''} ${ei.n?'':'disabled'}></td>`:''}<td><b>${esc(invaLib(f.s))}</b></td><td>${chip}${f.rec?` <span class="inv-chip rec">⟳ ${f.rec}</span>`:''}</td><td>${esc(f.noms.join(', ')||'—')}</td>
       <td><div class="inv-prog"><span style="width:${pct}%"></span></div><span class="muted" style="font-size:11.5px">${f.faits}/${f.total}</span></td><td class="r">${f.ecarts||'—'}</td><td class="r" style="color:${f.val<0?'var(--red)':f.val>0?'var(--green)':''}">${f.val?fmtN(f.val,0)+' €':'—'}</td>
+      <td style="font-size:12px">${ei.lot?`<span class="inv-chip ok">✓ lot ${ei.lot}</span> <span class="muted">${esc(ei.quand)}</span>`:''}${ei.n?` <span class="inv-chip rec">${ei.n} ligne(s) ${ei.lot?'à renvoyer':'à envoyer'}</span>`:ei.lot?'':'<span class="muted">—</span>'}</td>
       <td class="r"><button class="btn sm" data-invfam="${esc(invaCode(f.s))}">Voir</button>${st===INV_FAIT&&invaPeut()?` <button class="btn sm" data-invrouvrir="${f.s.ID}" title="Remet la famille « en cours » sur le Portail Scan">Rouvrir</button>`:''}</td></tr>`;}).join('')}
     </tbody></table></div></div></div>`;
   // Articles
@@ -9454,30 +9459,107 @@ async function invaExcel(){
     if(info[0]['Recomptages en cours']||info[0]['Pas encore comptés'])toast('⚠️ Export fait, mais l’inventaire n’est pas fini (voir l’onglet Infos)','wa');
   }catch(e){toast('🔴 Export : '+e.message,'ko');}
 }
+// ── Fichier d'import pour Image (Stratégie, par ticket) : 2 colonnes Référence + Quantité, envoyé par lots ──
+// On coche les familles (terminées par défaut) ; le fichier contient leurs articles comptés pas encore envoyés,
+// ou modifiés depuis l'envoi (recomptage, comptage tardif). Pas trouvé = 0. Exclus : en recomptage, pas encore compté,
+// inconnus d'Image (hors liste sans code Image).
+// Trace de l'envoi : ligne de base Quantite_Scannee = 1 (envoyée) et Quantite_Attendue = quantité envoyée ;
+// fiche Sessions_Scan.Client = « IMAGE lot N · jj/mm hh:mm · Prénom ». Un recomptage fait sur le Portail Scan remet la ligne de base à 0 → à renvoyer.
+const invaFamDe=r=>r.baseSess||(r.cpt[0]&&r.cpt[0].sess)||null;
+const invaEnvoye=r=>!!r.base&&n0(r.base.Quantite_Scannee)===1&&Math.abs(n0(r.base.Quantite_Attendue)-r.compte)<1e-9;
+const invaLot=s=>{const m=/^IMAGE lot (\d+) · (.*)$/.exec(String(s&&s.Client||''));return m?{lot:+m[1],quand:m[2]}:null;};
+function invaEnvoiFam(s,rows){
+  const L=rows.filter(r=>invaFamDe(r)===s&&r.compte!=null&&r.etat!=='rec'&&r.a&&!invaEnvoye(r)),m=invaLot(s);
+  return {L,n:L.length,lot:m?m.lot:0,quand:m?m.quand:''};
+}
+async function invaPatchSil(list,id,body){
+  const r=await fetch(`${listUrl(list)}(${id})`,{method:'POST',headers:{...H_JSON(),'X-HTTP-Method':'MERGE','IF-MATCH':'*'},body:JSON.stringify(clean(list,body))});
+  await _check(r,`Modification ${list}(${id})`);
+}
+async function invaFichierImage(){
+  try{
+    const rows=invaConso(),S=INVA.sess.filter(s=>INVA.selImg&&INVA.selImg.has(s.ID));
+    if(!S.length){toast('Coche les familles à envoyer (colonne 📤)','wa');return;}
+    const parFam=S.map(s=>({s,...invaEnvoiFam(s,rows)})).filter(x=>x.n);
+    const lignes=parFam.flatMap(x=>x.L).sort((a,b)=>a.ref.localeCompare(b.ref));
+    if(!lignes.length){toast('Rien de nouveau à envoyer pour ces familles','wa');return;}
+    const lot=Math.max(0,...INVA.sess.map(s=>(invaLot(s)||{lot:0}).lot))+1;
+    const enCours=parFam.filter(x=>x.s.Statut!==INV_FAIT);
+    const reste=x=>rows.filter(r=>invaFamDe(r)===x.s&&(r.etat==='noncompte'||r.etat==='rec')).length;
+    const inconnus=rows.filter(r=>parFam.some(x=>invaFamDe(r)===x.s)&&r.compte!=null&&!r.a);
+    let msg=`<b>Lot ${lot}</b> : ${lignes.length} ligne(s) (Référence + Quantité), ${parFam.length} famille(s) :<ul style="margin:6px 0 0 18px">${parFam.map(x=>`<li>${esc(invaLib(x.s))} : ${x.n} ligne(s)${x.lot?' <i>(renvoi : modifiées depuis le lot '+x.lot+')</i>':''}</li>`).join('')}</ul>`;
+    if(enCours.length)msg+=`<br><b style="color:var(--red)">⚠️ Famille(s) pas terminée(s)</b> : ${enCours.map(x=>esc(invaLib(x.s))+' ('+reste(x)+' article(s) pas encore compté(s) ou en recomptage)').join(', ')}. Seuls les articles déjà comptés partent ; le reste partira dans un prochain lot.`;
+    if(inconnus.length)msg+=`<br><br>${inconnus.length} article(s) sans code Image sont exclus : à créer dans Image puis à saisir à la main (filtre « Trouvés hors liste »).`;
+    msg+=`<br><br>Après le téléchargement, ces lignes sont notées « envoyées » : elles ne repartiront que si leur quantité change.`;
+    if(!await showConfirm('Fichier pour Image',msg,'📤 Télécharger le lot '+lot))return;
+    await loadScript(XLSX_CDN);
+    const q=v=>Math.round(v*1000)/1000;
+    const data=[['Référence','Quantité'],...lignes.map(r=>[String(r.a.code),q(r.compte)])];
+    const ws=XLSX.utils.aoa_to_sheet(data);
+    for(let i=2;i<=data.length;i++){const c=ws['A'+i];if(c){c.t='s';c.z='@';}}   // références en texte (zéros de tête)
+    ws['!cols']=[{wch:18},{wch:12}];
+    const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Inventaire');
+    const codes=parFam.map(x=>invaCode(x.s)).join('-');
+    XLSX.writeFile(wb,`Image_${INVA.camp}_lot${lot}_${codes.length>40?parFam.length+'familles':codes}_${todayKey()}.xlsx`);
+    // Trace de l'envoi
+    busyOn('Enregistrement de l’envoi…');
+    try{
+      await invaPool(lignes,r=>r.base?invaPatchSil('Lignes_Scan',r.base.ID,{Quantite_Scannee:1,Quantite_Attendue:q(r.compte)})
+        :spPostSilencieux('Lignes_Scan',{Title:_trunc(`INV-${invaFamDe(r).ID}-${r.k}`),Session_ScanId:invaFamDe(r).ID,Reference_Article:_trunc(r.ref),Designation:_trunc(r.des||''),Quantite_Attendue:q(r.compte),Quantite_Scannee:1,Quantite_Abimee:0,Fournisseur:_trunc(r.fam||''),N_Commande:_trunc(INVA.camp)}),
+        6,(f,t)=>`Enregistrement de l’envoi… ${f} / ${t}`);
+      const qui=(sessionStorage.getItem('user_name')||'').split(' ')[0]||'',quand=new Date().toLocaleString('fr-FR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+      for(const x of parFam)await invaPatchSil('Sessions_Scan',x.s.ID,{Client:_trunc(`IMAGE lot ${lot} · ${quand}${qui?' · '+qui:''}`)});
+      toast(`✓ Lot ${lot} téléchargé et noté envoyé — joins-le au ticket Stratégie`,'ok');
+    }catch(e){toast('⚠️ Fichier téléchargé, mais l’envoi n’a pas pu être noté partout : '+e.message+'. Ne renvoie pas ce lot avant d’avoir vérifié.','ko');}
+    finally{busyOff();}
+    INVA.imgTouche=new Set();await invaCharger();
+  }catch(e){busyOff();toast('🔴 Fichier pour Image : '+e.message,'ko');}
+}
 // ── Impression ──
 function invaImprimer(vierge){
-  const rows=invaConso(),famLib=new Map(INVA.sess.map(s=>[invaCode(s),invaLib(s)]));
+  const rows=invaConso(),famLib=new Map(INVA.sess.map(s=>[invaCode(s),invaLib(s)])),famSess=new Map(INVA.sess.map(s=>[invaCode(s),s]));
   const avecTheo=!vierge&&confirm('Imprimer aussi le stock Image et l’écart ?\n\nOK = avec stock et écart (contrôle)\nAnnuler = quantités comptées seulement (pour la saisie dans Image)');
   const G=new Map();
   rows.filter(r=>vierge?r.base:(r.compte!=null||r.etat==='rec'||r.etat==='noncompte')).forEach(r=>{const f=r.baseSess?invaCode(r.baseSess):(r.fam||'?');if(!G.has(f))G.set(f,[]);G.get(f).push(r);});
   const fams=[...G.keys()].sort();
-  const td='style="border:1px solid #999;padding:3px 6px"';
+  const td='style="border:1px solid #999;padding:3px 6px"',cb=`<td ${td} class="cb">☐</td>`;
+  const qui=r=>[...new Set(r.cpt.filter(x=>!x.remp).map(x=>invaAff(x.nom)))].join(', ');
+  const etatFam=s=>!s?'—':s.Statut===INV_FAIT?'Terminée':(s.Statut==='En cours de scan'?'En cours':'Pas commencée');
+  // Infos d'une famille : état, équipes, fin, compteurs
+  const infos=(f,L)=>{const s=famSess.get(f),eq=[...new Set(L.flatMap(r=>r.cpt.filter(x=>!x.remp).map(x=>invaAff(x.nom))))];
+    const n=k=>L.filter(r=>r.etat===k).length,ab=L.filter(r=>r.ab>0).length,fin=s&&s.Statut===INV_FAIT&&s.Date_Scan?new Date(s.Date_Scan).toLocaleString('fr-FR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'';
+    return `<table class="info"><tr><td><b>État</b> : ${etatFam(s)}${fin?` le ${fin}`:''}${s&&s.Repris_Par&&s.Statut===INV_FAIT?` (${esc(s.Repris_Par)})`:''}</td><td><b>Compté par</b> : ${esc(eq.join(' · ')||'—')}</td></tr>
+      <tr><td><b>Lignes</b> : ${L.length} · ${n('ok')} OK · ${n('ecart')} écart(s) · ${n('nontrouve')} pas trouvé(s)${n('noncompte')?` · <b style="color:#c62828">${n('noncompte')} pas encore compté(s)</b>`:''}${n('rec')?` · <b style="color:#c62828">${n('rec')} en recomptage</b>`:''}</td><td>${ab?`<b>Abîmés</b> : ${ab} article(s)`:''}</td></tr></table>
+      <table class="visa"><tr><td>Saisi dans Image par : _______________<br><br>le ____/____ à ____h____</td><td>Contrôlé par : _______________<br><br>le ____/____ &nbsp; Visa : __________</td></tr></table>`;};
   const page=fams.map(f=>{const L=G.get(f).sort((a,b)=>String(a.des).localeCompare(String(b.des),'fr'));
     return `<section><h2>${esc(famLib.get(f)||f)} <small>${esc(INVA.camp)} · ${L.length} articles</small></h2>
-    ${vierge?'<p>Compté par : ______________________ &nbsp; Date : ____/____ &nbsp; Feuille ___ / ___</p>':''}
-    <table><thead><tr><th ${td}>Réf.</th><th ${td}>Désignation</th>${vierge?`<th ${td} style="width:90px">Quantité</th><th ${td} style="width:70px">Abîmés</th><th ${td} style="width:160px">Remarque</th>`
-      :`${avecTheo?`<th ${td}>Stock Image</th>`:''}<th ${td}>Compté</th>${avecTheo?`<th ${td}>Écart</th>`:''}<th ${td}>Remarque</th>`}</tr></thead><tbody>
-    ${L.map(r=>`<tr><td ${td} class="m">${esc(r.ref)}</td><td ${td}>${esc(r.des)}</td>${vierge?`<td ${td}></td><td ${td}></td><td ${td}></td>`
-      :`${avecTheo?`<td ${td} class="r">${invaQ(r.theo)}</td>`:''}<td ${td} class="r"><b>${r.etat==='rec'?'⟳':r.compte==null?'':invaQ(r.compte)}</b></td>${avecTheo?`<td ${td} class="r">${r.ecart==null?'':(r.ecart>0?'+':'')+invaQ(r.ecart)}</td>`:''}<td ${td}>${r.etat==='rec'?'en recomptage':r.etat==='noncompte'?'pas encore compté':''}${r.ab?' dont '+invaQ(r.ab)+' abîmé':''} ${esc(r.obs||'')}</td>`}</tr>`).join('')}
+    ${vierge?'<p>Compté par : ______________________ &nbsp; Date : ____/____ &nbsp; Feuille ___ / ___</p>':infos(f,L)}
+    <table><thead><tr>${vierge?'':`<th ${td} class="cb">Saisi</th>`}<th ${td}>Réf.</th><th ${td}>Désignation</th>${vierge?`<th ${td} style="width:90px">Quantité</th><th ${td} style="width:70px">Abîmés</th><th ${td} style="width:160px">Remarque</th>`
+      :`${avecTheo?`<th ${td}>Stock Image</th>`:''}<th ${td}>Compté</th>${avecTheo?`<th ${td}>Écart</th>`:''}<th ${td}>Compté par</th><th ${td}>Remarque</th><th ${td} class="cb">Contrôlé</th>`}</tr></thead><tbody>
+    ${L.map(r=>`<tr>${vierge?'':cb}<td ${td} class="m">${esc(r.ref)}</td><td ${td}>${esc(r.des)}</td>${vierge?`<td ${td}></td><td ${td}></td><td ${td}></td>`
+      :`${avecTheo?`<td ${td} class="r">${invaQ(r.theo)}</td>`:''}<td ${td} class="r q"><b>${r.etat==='rec'?'⟳':r.compte==null?'':invaQ(r.compte)}</b></td>${avecTheo?`<td ${td} class="r">${r.ecart==null?'':(r.ecart>0?'+':'')+invaQ(r.ecart)}</td>`:''}<td ${td} class="qui">${esc(qui(r))}</td><td ${td}>${r.etat==='rec'?'<b>en recomptage — ne pas saisir</b>':r.etat==='noncompte'?'<b>pas encore compté — ne pas saisir</b>':r.etat==='nontrouve'?'pas trouvé (0)':''}${r.ab?' dont '+invaQ(r.ab)+' abîmé':''} ${esc(r.obs||'')}${r.jum&&r.jum.length?` <i>(même désignation : ${esc(r.jum.join(', '))})</i>`:''}</td>${cb}`}</tr>`).join('')}
     ${vierge?Array.from({length:6},()=>`<tr><td ${td} style="height:22px"></td><td ${td}></td><td ${td}></td><td ${td}></td><td ${td}></td></tr>`).join(''):''}
-    </tbody></table></section>`;}).join('');
+    </tbody></table>${vierge?'':`<p class="pied">Lignes à saisir : <b>${L.filter(r=>r.compte!=null&&r.etat!=='rec').length}</b> &nbsp;·&nbsp; Lignes saisies : ______ &nbsp;·&nbsp; Lignes contrôlées : ______</p>`}</section>`;}).join('');
+  // Page de garde : suivi de la saisie famille par famille
+  const garde=vierge?'':`<section><h2>Suivi de la saisie dans Image</h2>
+    <table class="info"><tr><td><b>Campagne</b> : ${esc(INVA.camp)}</td><td><b>Stock Image</b> : ${RAV.exp?'export du '+fmtD(RAV.exp.date):'—'}</td></tr>
+    <tr><td><b>Familles</b> : ${fams.length} · ${fams.filter(f=>(famSess.get(f)||{}).Statut===INV_FAIT).length} terminée(s)</td><td><b>Lignes à saisir</b> : ${rows.filter(r=>r.compte!=null&&r.etat!=='rec').length}</td></tr></table>
+    <table><thead><tr><th ${td}>Famille</th><th ${td}>État</th><th ${td}>Compté par</th><th ${td} class="r">Lignes</th><th ${td}>Saisi par</th><th ${td}>Le</th><th ${td}>Contrôlé par</th><th ${td}>Le</th><th ${td} class="cb">OK</th></tr></thead><tbody>
+    ${fams.map(f=>{const L=G.get(f),eq=[...new Set(L.flatMap(r=>r.cpt.filter(x=>!x.remp).map(x=>invaAff(x.nom))))];
+      return `<tr><td ${td}><b>${esc(famLib.get(f)||f)}</b></td><td ${td}>${etatFam(famSess.get(f))}</td><td ${td} class="qui">${esc(eq.join(' · '))}</td><td ${td} class="r">${L.filter(r=>r.compte!=null&&r.etat!=='rec').length}</td><td ${td} style="width:90px"></td><td ${td} style="width:50px"></td><td ${td} style="width:90px"></td><td ${td} style="width:50px"></td>${cb}</tr>`;}).join('')}
+    </tbody></table>
+    <p class="pied">« Saisi » : cocher quand la quantité est tapée dans Image. « Contrôlé » : cocher après relecture par une deuxième personne (quantité Image = quantité comptée).<br>Ne pas saisir les lignes « en recomptage » ou « pas encore compté ».</p></section>`;
   const w=window.open('','_blank');if(!w){toast('Autorise les fenêtres pop-up pour imprimer','wa');return;}
   w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Inventaire ${esc(INVA.camp)}</title><style>
     body{font-family:Arial,sans-serif;font-size:11px;margin:12mm}h1{font-size:16px;margin:0 0 4px}h2{font-size:14px;margin:0 0 6px}h2 small{font-weight:400;color:#555;font-size:11px}
-    table{border-collapse:collapse;width:100%}th{background:#eee;text-align:left}.r{text-align:right}.m{font-family:Consolas,monospace}
+    table{border-collapse:collapse;width:100%}th{background:#eee;text-align:left}.r{text-align:right}.m{font-family:Consolas,monospace}.q{font-size:13px}.qui{font-size:10px;color:#333}
+    .cb{text-align:center;font-size:16px;width:38px}th.cb{font-size:10px}
+    table.info{margin:0 0 6px;font-size:11px}table.info td{border:1px solid #bbb;padding:4px 6px;background:#f7f7f7;width:50%}
+    table.visa{margin:0 0 8px}table.visa td{border:1.5px solid #333;padding:8px 6px;width:50%;font-size:11px}
+    .pied{margin:6px 0 0;font-size:11px}
     section{page-break-after:always}section:last-child{page-break-after:auto}thead{display:table-header-group}tr{page-break-inside:avoid}
-    @page{size:A4;margin:10mm}</style></head><body><h1>Réseaux Plus — Inventaire ${esc(INVA.camp)} ${vierge?'— feuilles de comptage (secours)':'— résultat'}</h1>
-    <p style="margin:0 0 10px;color:#555">Édité le ${new Date().toLocaleString('fr-FR')}${RAV.exp&&!vierge?' · stock Image : export du '+fmtD(RAV.exp.date):''}</p>${page||'<p>Rien à imprimer.</p>'}
+    @page{size:A4;margin:10mm}</style></head><body><h1>Réseaux Plus — Inventaire ${esc(INVA.camp)} ${vierge?'— feuilles de comptage (secours)':'— résultat à saisir dans Image'}</h1>
+    <p style="margin:0 0 10px;color:#555">Édité le ${new Date().toLocaleString('fr-FR')}${RAV.exp&&!vierge?' · stock Image : export du '+fmtD(RAV.exp.date):''}</p>${garde}${page||'<p>Rien à imprimer.</p>'}
     <script>setTimeout(()=>print(),300)<\/script></body></html>`);
   w.document.close();
 }
@@ -9493,6 +9575,7 @@ function invaImprimer(vierge){
     if(t.closest('#invSuppr'))return invaSupprimer();
     if(t.closest('#invCompleter'))return invaCompleter();
     if(t.closest('#invXlsx'))return invaExcel();
+    if(t.closest('#invImage'))return invaFichierImage();
     if(t.closest('#invPrint'))return invaImprimer(false);
     if(t.closest('#invVierge'))return invaImprimer(true);
     if(t.closest('#invRecSel'))return invaRecompter(new Set(INVA.sel));
@@ -9506,6 +9589,7 @@ function invaImprimer(vierge){
     if(t.id==='invCamp'){INVA.campChoisie=t.value;INVA.charge=false;INVA.sel.clear();renderInventaire();return;}
     if(t.id==='invFamSel'){INVA.fam=t.value;renderInventaire();return;}
     if(t.id==='invUp'){const f=t.files&&t.files[0];if(f)raDeposer(f).then(()=>{if(CUR_TAB==='inventaire')renderInventaire();});return;}
+    if(t.dataset.invimg){const id=+t.dataset.invimg;INVA.imgTouche.add(id);if(t.checked)INVA.selImg.add(id);else INVA.selImg.delete(id);const b=$('invImage');if(b)b.textContent=`📤 Fichier pour Image (${INVA.selImg.size})`;return;}
     if(t.id==='invSelAll'){document.querySelectorAll('[data-invsel]').forEach(c=>{c.checked=t.checked;if(t.checked)INVA.sel.add(c.dataset.invsel);else INVA.sel.delete(c.dataset.invsel);});const b=$('invRecSel');if(b){b.disabled=!INVA.sel.size;b.textContent=`⟳ Faire recompter la sélection (${INVA.sel.size})`;}return;}
     if(t.dataset.invsel){if(t.checked)INVA.sel.add(t.dataset.invsel);else INVA.sel.delete(t.dataset.invsel);const b=$('invRecSel');if(b){b.disabled=!INVA.sel.size;b.textContent=`⟳ Faire recompter la sélection (${INVA.sel.size})`;}return;}
     if(t.name==='invType'&&INVA.prep){INVA.prep.type=t.value;INVA.prep.camp=(t.value==='PRE'?'PRE-':'INV-')+new Date().getFullYear();INVA.prep.reprise=undefined;renderInventaire();return;}
