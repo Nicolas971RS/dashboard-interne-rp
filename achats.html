@@ -9254,7 +9254,7 @@ function invaVueSuivi(){
   if(nSans)h+=`<div class="inv-warn">⚠️ ${nSans} article(s) ont du stock dans Image mais ne sont dans aucune fiche (stock apparu après la préparation). ${invaPeut()?'<button class="btn sm" id="invCompleter">➕ Les ajouter aux fiches</button>':''}</div>`;
   // Familles
   h+=`<div class="card"><div class="card-h"><h3>📁 Familles — ${esc(INVA.camp)}</h3><div style="display:flex;gap:6px;flex-wrap:wrap">
-    <button class="btn sm" id="invXlsx">📥 Export Excel</button><button class="btn sm" id="invPrint">🖨 Imprimer le résultat</button><button class="btn sm" id="invVierge" title="Feuilles papier par famille, en secours si un appareil tombe en panne">🖨 Feuilles vierges</button>
+    <button class="btn sm primary" id="invImage" title="Fichier à 2 colonnes (Référence, Quantité) à envoyer à Stratégie par ticket pour l’import dans Image">📤 Fichier pour Image</button><button class="btn sm" id="invXlsx">📥 Export Excel</button><button class="btn sm" id="invPrint">🖨 Imprimer le résultat</button><button class="btn sm" id="invVierge" title="Feuilles papier par famille, en secours si un appareil tombe en panne">🖨 Feuilles vierges</button>
     ${invaPeut()?'<button class="btn sm" id="invNouv">🆕 Nouvelle campagne</button><button class="btn sm danger" id="invSuppr">🗑 Supprimer la campagne</button>':''}</div></div>
     <div class="card-b" style="padding:0"><div class="tblwrap"><table class="inv-t"><thead><tr><th>Famille</th><th>État</th><th>Compteurs</th><th style="width:180px">Avancement</th><th class="r">Écarts</th><th class="r">Écart €</th><th></th></tr></thead><tbody>
     ${F.map(f=>{const st=f.s.Statut,pct=f.total?Math.round(f.faits/f.total*100):0;
@@ -9436,6 +9436,30 @@ async function invaExcel(){
     if(info[0]['Recomptages en cours']||info[0]['Pas encore comptés'])toast('⚠️ Export fait, mais l’inventaire n’est pas fini (voir l’onglet Infos)','wa');
   }catch(e){toast('🔴 Export : '+e.message,'ko');}
 }
+// ── Fichier d'import pour Image (Stratégie, par ticket) : 2 colonnes Référence + Quantité ──
+// Une ligne par article compté (pas trouvé = 0). Exclus : recomptages en cours, articles pas encore comptés,
+// articles inconnus d'Image (hors liste sans code Image). Une seule feuille, rien d'autre : c'est le format demandé par Stratégie.
+async function invaFichierImage(){
+  try{
+    const rows=invaConso();
+    const nonFinis=rows.filter(r=>r.etat==='noncompte'||r.etat==='sansfiche'),recs=rows.filter(r=>r.etat==='rec');
+    const ok=rows.filter(r=>r.compte!=null&&r.etat!=='rec');
+    const inconnus=ok.filter(r=>!r.a),lignes=ok.filter(r=>r.a).sort((a,b)=>a.ref.localeCompare(b.ref));
+    let msg=`<b>${lignes.length}</b> article(s) dans le fichier (Référence + Quantité).`;
+    if(nonFinis.length||recs.length)msg+=`<br><br><b style="color:var(--red)">⚠️ Inventaire pas fini</b> : ${nonFinis.length} article(s) pas encore compté(s), ${recs.length} en recomptage. Ils ne sont <b>pas</b> dans le fichier : leur stock Image ne sera pas corrigé.`;
+    if(inconnus.length)msg+=`<br><br>${inconnus.length} article(s) compté(s) inconnu(s) d’Image (ajoutés hors liste) sont exclus : à créer dans Image puis à saisir à la main (filtre « Trouvés hors liste »).`;
+    if(!await showConfirm('Fichier pour Image',msg,'📤 Télécharger'))return;
+    await loadScript(XLSX_CDN);
+    const q=v=>Math.round(v*1000)/1000;
+    const data=[['Référence','Quantité'],...lignes.map(r=>[String(r.a.code),q(r.compte)])];
+    const ws=XLSX.utils.aoa_to_sheet(data);
+    // références en texte (garde les zéros de tête : 010225)
+    for(let i=2;i<=data.length;i++){const c=ws['A'+i];if(c){c.t='s';c.z='@';}}
+    ws['!cols']=[{wch:18},{wch:12}];
+    const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Inventaire');
+    XLSX.writeFile(wb,`Import_Image_${INVA.camp}_${todayKey()}.xlsx`);
+  }catch(e){toast('🔴 Fichier pour Image : '+e.message,'ko');}
+}
 // ── Impression ──
 function invaImprimer(vierge){
   const rows=invaConso(),famLib=new Map(INVA.sess.map(s=>[invaCode(s),invaLib(s)])),famSess=new Map(INVA.sess.map(s=>[invaCode(s),s]));
@@ -9496,6 +9520,7 @@ function invaImprimer(vierge){
     if(t.closest('#invSuppr'))return invaSupprimer();
     if(t.closest('#invCompleter'))return invaCompleter();
     if(t.closest('#invXlsx'))return invaExcel();
+    if(t.closest('#invImage'))return invaFichierImage();
     if(t.closest('#invPrint'))return invaImprimer(false);
     if(t.closest('#invVierge'))return invaImprimer(true);
     if(t.closest('#invRecSel'))return invaRecompter(new Set(INVA.sel));
