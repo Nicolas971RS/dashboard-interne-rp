@@ -9438,28 +9438,49 @@ async function invaExcel(){
 }
 // ── Impression ──
 function invaImprimer(vierge){
-  const rows=invaConso(),famLib=new Map(INVA.sess.map(s=>[invaCode(s),invaLib(s)]));
+  const rows=invaConso(),famLib=new Map(INVA.sess.map(s=>[invaCode(s),invaLib(s)])),famSess=new Map(INVA.sess.map(s=>[invaCode(s),s]));
   const avecTheo=!vierge&&confirm('Imprimer aussi le stock Image et l’écart ?\n\nOK = avec stock et écart (contrôle)\nAnnuler = quantités comptées seulement (pour la saisie dans Image)');
   const G=new Map();
   rows.filter(r=>vierge?r.base:(r.compte!=null||r.etat==='rec'||r.etat==='noncompte')).forEach(r=>{const f=r.baseSess?invaCode(r.baseSess):(r.fam||'?');if(!G.has(f))G.set(f,[]);G.get(f).push(r);});
   const fams=[...G.keys()].sort();
-  const td='style="border:1px solid #999;padding:3px 6px"';
+  const td='style="border:1px solid #999;padding:3px 6px"',cb=`<td ${td} class="cb">☐</td>`;
+  const qui=r=>[...new Set(r.cpt.filter(x=>!x.remp).map(x=>invaAff(x.nom)))].join(', ');
+  const etatFam=s=>!s?'—':s.Statut===INV_FAIT?'Terminée':(s.Statut==='En cours de scan'?'En cours':'Pas commencée');
+  // Infos d'une famille : état, équipes, fin, compteurs
+  const infos=(f,L)=>{const s=famSess.get(f),eq=[...new Set(L.flatMap(r=>r.cpt.filter(x=>!x.remp).map(x=>invaAff(x.nom))))];
+    const n=k=>L.filter(r=>r.etat===k).length,ab=L.filter(r=>r.ab>0).length,fin=s&&s.Statut===INV_FAIT&&s.Date_Scan?new Date(s.Date_Scan).toLocaleString('fr-FR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'';
+    return `<table class="info"><tr><td><b>État</b> : ${etatFam(s)}${fin?` le ${fin}`:''}${s&&s.Repris_Par&&s.Statut===INV_FAIT?` (${esc(s.Repris_Par)})`:''}</td><td><b>Compté par</b> : ${esc(eq.join(' · ')||'—')}</td></tr>
+      <tr><td><b>Lignes</b> : ${L.length} · ${n('ok')} OK · ${n('ecart')} écart(s) · ${n('nontrouve')} pas trouvé(s)${n('noncompte')?` · <b style="color:#c62828">${n('noncompte')} pas encore compté(s)</b>`:''}${n('rec')?` · <b style="color:#c62828">${n('rec')} en recomptage</b>`:''}</td><td>${ab?`<b>Abîmés</b> : ${ab} article(s)`:''}</td></tr></table>
+      <table class="visa"><tr><td>Saisi dans Image par : _______________<br><br>le ____/____ à ____h____</td><td>Contrôlé par : _______________<br><br>le ____/____ &nbsp; Visa : __________</td></tr></table>`;};
   const page=fams.map(f=>{const L=G.get(f).sort((a,b)=>String(a.des).localeCompare(String(b.des),'fr'));
     return `<section><h2>${esc(famLib.get(f)||f)} <small>${esc(INVA.camp)} · ${L.length} articles</small></h2>
-    ${vierge?'<p>Compté par : ______________________ &nbsp; Date : ____/____ &nbsp; Feuille ___ / ___</p>':''}
-    <table><thead><tr><th ${td}>Réf.</th><th ${td}>Désignation</th>${vierge?`<th ${td} style="width:90px">Quantité</th><th ${td} style="width:70px">Abîmés</th><th ${td} style="width:160px">Remarque</th>`
-      :`${avecTheo?`<th ${td}>Stock Image</th>`:''}<th ${td}>Compté</th>${avecTheo?`<th ${td}>Écart</th>`:''}<th ${td}>Remarque</th>`}</tr></thead><tbody>
-    ${L.map(r=>`<tr><td ${td} class="m">${esc(r.ref)}</td><td ${td}>${esc(r.des)}</td>${vierge?`<td ${td}></td><td ${td}></td><td ${td}></td>`
-      :`${avecTheo?`<td ${td} class="r">${invaQ(r.theo)}</td>`:''}<td ${td} class="r"><b>${r.etat==='rec'?'⟳':r.compte==null?'':invaQ(r.compte)}</b></td>${avecTheo?`<td ${td} class="r">${r.ecart==null?'':(r.ecart>0?'+':'')+invaQ(r.ecart)}</td>`:''}<td ${td}>${r.etat==='rec'?'en recomptage':r.etat==='noncompte'?'pas encore compté':''}${r.ab?' dont '+invaQ(r.ab)+' abîmé':''} ${esc(r.obs||'')}</td>`}</tr>`).join('')}
+    ${vierge?'<p>Compté par : ______________________ &nbsp; Date : ____/____ &nbsp; Feuille ___ / ___</p>':infos(f,L)}
+    <table><thead><tr>${vierge?'':`<th ${td} class="cb">Saisi</th>`}<th ${td}>Réf.</th><th ${td}>Désignation</th>${vierge?`<th ${td} style="width:90px">Quantité</th><th ${td} style="width:70px">Abîmés</th><th ${td} style="width:160px">Remarque</th>`
+      :`${avecTheo?`<th ${td}>Stock Image</th>`:''}<th ${td}>Compté</th>${avecTheo?`<th ${td}>Écart</th>`:''}<th ${td}>Compté par</th><th ${td}>Remarque</th><th ${td} class="cb">Contrôlé</th>`}</tr></thead><tbody>
+    ${L.map(r=>`<tr>${vierge?'':cb}<td ${td} class="m">${esc(r.ref)}</td><td ${td}>${esc(r.des)}</td>${vierge?`<td ${td}></td><td ${td}></td><td ${td}></td>`
+      :`${avecTheo?`<td ${td} class="r">${invaQ(r.theo)}</td>`:''}<td ${td} class="r q"><b>${r.etat==='rec'?'⟳':r.compte==null?'':invaQ(r.compte)}</b></td>${avecTheo?`<td ${td} class="r">${r.ecart==null?'':(r.ecart>0?'+':'')+invaQ(r.ecart)}</td>`:''}<td ${td} class="qui">${esc(qui(r))}</td><td ${td}>${r.etat==='rec'?'<b>en recomptage — ne pas saisir</b>':r.etat==='noncompte'?'<b>pas encore compté — ne pas saisir</b>':r.etat==='nontrouve'?'pas trouvé (0)':''}${r.ab?' dont '+invaQ(r.ab)+' abîmé':''} ${esc(r.obs||'')}${r.jum&&r.jum.length?` <i>(même désignation : ${esc(r.jum.join(', '))})</i>`:''}</td>${cb}`}</tr>`).join('')}
     ${vierge?Array.from({length:6},()=>`<tr><td ${td} style="height:22px"></td><td ${td}></td><td ${td}></td><td ${td}></td><td ${td}></td></tr>`).join(''):''}
-    </tbody></table></section>`;}).join('');
+    </tbody></table>${vierge?'':`<p class="pied">Lignes à saisir : <b>${L.filter(r=>r.compte!=null&&r.etat!=='rec').length}</b> &nbsp;·&nbsp; Lignes saisies : ______ &nbsp;·&nbsp; Lignes contrôlées : ______</p>`}</section>`;}).join('');
+  // Page de garde : suivi de la saisie famille par famille
+  const garde=vierge?'':`<section><h2>Suivi de la saisie dans Image</h2>
+    <table class="info"><tr><td><b>Campagne</b> : ${esc(INVA.camp)}</td><td><b>Stock Image</b> : ${RAV.exp?'export du '+fmtD(RAV.exp.date):'—'}</td></tr>
+    <tr><td><b>Familles</b> : ${fams.length} · ${fams.filter(f=>(famSess.get(f)||{}).Statut===INV_FAIT).length} terminée(s)</td><td><b>Lignes à saisir</b> : ${rows.filter(r=>r.compte!=null&&r.etat!=='rec').length}</td></tr></table>
+    <table><thead><tr><th ${td}>Famille</th><th ${td}>État</th><th ${td}>Compté par</th><th ${td} class="r">Lignes</th><th ${td}>Saisi par</th><th ${td}>Le</th><th ${td}>Contrôlé par</th><th ${td}>Le</th><th ${td} class="cb">OK</th></tr></thead><tbody>
+    ${fams.map(f=>{const L=G.get(f),eq=[...new Set(L.flatMap(r=>r.cpt.filter(x=>!x.remp).map(x=>invaAff(x.nom))))];
+      return `<tr><td ${td}><b>${esc(famLib.get(f)||f)}</b></td><td ${td}>${etatFam(famSess.get(f))}</td><td ${td} class="qui">${esc(eq.join(' · '))}</td><td ${td} class="r">${L.filter(r=>r.compte!=null&&r.etat!=='rec').length}</td><td ${td} style="width:90px"></td><td ${td} style="width:50px"></td><td ${td} style="width:90px"></td><td ${td} style="width:50px"></td>${cb}</tr>`;}).join('')}
+    </tbody></table>
+    <p class="pied">« Saisi » : cocher quand la quantité est tapée dans Image. « Contrôlé » : cocher après relecture par une deuxième personne (quantité Image = quantité comptée).<br>Ne pas saisir les lignes « en recomptage » ou « pas encore compté ».</p></section>`;
   const w=window.open('','_blank');if(!w){toast('Autorise les fenêtres pop-up pour imprimer','wa');return;}
   w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Inventaire ${esc(INVA.camp)}</title><style>
     body{font-family:Arial,sans-serif;font-size:11px;margin:12mm}h1{font-size:16px;margin:0 0 4px}h2{font-size:14px;margin:0 0 6px}h2 small{font-weight:400;color:#555;font-size:11px}
-    table{border-collapse:collapse;width:100%}th{background:#eee;text-align:left}.r{text-align:right}.m{font-family:Consolas,monospace}
+    table{border-collapse:collapse;width:100%}th{background:#eee;text-align:left}.r{text-align:right}.m{font-family:Consolas,monospace}.q{font-size:13px}.qui{font-size:10px;color:#333}
+    .cb{text-align:center;font-size:16px;width:38px}th.cb{font-size:10px}
+    table.info{margin:0 0 6px;font-size:11px}table.info td{border:1px solid #bbb;padding:4px 6px;background:#f7f7f7;width:50%}
+    table.visa{margin:0 0 8px}table.visa td{border:1.5px solid #333;padding:8px 6px;width:50%;font-size:11px}
+    .pied{margin:6px 0 0;font-size:11px}
     section{page-break-after:always}section:last-child{page-break-after:auto}thead{display:table-header-group}tr{page-break-inside:avoid}
-    @page{size:A4;margin:10mm}</style></head><body><h1>Réseaux Plus — Inventaire ${esc(INVA.camp)} ${vierge?'— feuilles de comptage (secours)':'— résultat'}</h1>
-    <p style="margin:0 0 10px;color:#555">Édité le ${new Date().toLocaleString('fr-FR')}${RAV.exp&&!vierge?' · stock Image : export du '+fmtD(RAV.exp.date):''}</p>${page||'<p>Rien à imprimer.</p>'}
+    @page{size:A4;margin:10mm}</style></head><body><h1>Réseaux Plus — Inventaire ${esc(INVA.camp)} ${vierge?'— feuilles de comptage (secours)':'— résultat à saisir dans Image'}</h1>
+    <p style="margin:0 0 10px;color:#555">Édité le ${new Date().toLocaleString('fr-FR')}${RAV.exp&&!vierge?' · stock Image : export du '+fmtD(RAV.exp.date):''}</p>${garde}${page||'<p>Rien à imprimer.</p>'}
     <script>setTimeout(()=>print(),300)<\/script></body></html>`);
   w.document.close();
 }
