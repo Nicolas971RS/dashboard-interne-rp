@@ -1336,6 +1336,18 @@ ${LOCK?'</fieldset>':''}      <div class="card" id="cardVal"><div class="card-h"
   renderLines();renderFrais();refreshComputed();renderAtt();
   if(tokenAgeMin()>=50&&!DEMO)toast(`⚠️ Session ouverte depuis ${tokenAgeMin()} min : enregistre souvent, elle peut expirer.`,'wa');
 }
+// Frais fournisseur repérés au contrôle de l'ARC (commentaire de la commande) : proposés d'un clic dans « Frais frs » tant que la case est vide
+function fraisArcDe(l){
+  const n=String(l.N_Commande||'').trim();if(!n||n0(l.Fret)>0)return null;
+  const c=(DATA.cmd||[]).find(x=>String(x.Title||'').trim()===n);if(!c)return null;
+  const m=String(c.Commentaire||'').match(/frais fournisseur ([\d\s\u202f\u00a0.,]+)\s*€/);if(!m)return null;
+  const v=parseNum(m[1].replace(/[\s\u202f\u00a0]/g,''));return v>0?v:null;
+}
+function fraisArcBouton(l){const v=fraisArcDe(l);if(v==null)return '';
+  return `<button class="btn sm" style="margin-top:3px;padding:1px 6px;font-size:11.5px;white-space:nowrap" title="Frais fournisseur trouvés au contrôle de l’ARC de la commande ${esc(l.N_Commande)}" onclick="fraisArcPrendre(${l._k},${v})">＋ ${fmtN(v)} (ARC)</button>`;}
+function fraisArcPrendre(k,v){const l=W&&W.lines.find(x=>x._k===k);if(!l)return;l.Fret=v;if(l._st==='')l._st='mod';
+  document.querySelectorAll(`input[data-l="${k}"][data-f="Fret"]`).forEach(i=>{i.value=fmtN(v);const b=i.parentElement&&i.parentElement.querySelector('button[onclick^="fraisArcPrendre"]');if(b)b.remove();});
+  markDirty();refreshComputed();toast(`✓ Frais fournisseur ${fmtEur(v)} repris de l’ARC (pense à enregistrer)`,'ok');}
 function lineRowMar(l){
   const f=l.ID_Fournisseur?frsById(l.ID_Fournisseur):null;
   const ok=!!f;const cls=l._st==='new'?'new':l._st==='mod'?'mod':l._st==='del'?'del':'';
@@ -1345,7 +1357,7 @@ function lineRowMar(l){
     <td><input data-l="${l._k}" data-f="N_Commande" value="${esc(l.N_Commande||'')}" style="width:70px" class="mono"></td>
     <td><div style="display:flex;align-items:center;flex-wrap:nowrap"><input data-l="${l._k}" data-f="N_Facture" data-req="1" value="${esc(l.N_Facture||'')}" class="mono ${l.N_Facture?'':'req-empty'}" placeholder="à saisir" style="min-width:130px;flex:1">${pdfLigne(l)||(sansPdf(l)?NOPDF_B:'')}</div></td>
     <td><input data-l="${l._k}" data-f="Produits" value="${esc(l.Produits||'')}" style="min-width:200px"></td>
-    <td>${num('Valeur_Marchandise',true)}</td><td>${num('Fret')}</td><td>${num('Ajustement')}</td>
+    <td>${num('Valeur_Marchandise',true)}</td><td>${num('Fret')}${fraisArcBouton(l)}</td><td>${num('Ajustement')}</td>
     <td class="r mono" data-cif="${l._k}">${fmtN(lineVMnette(l)+n0(l.Fret))}</td>
     <td><input data-l="${l._k}" data-f="Client_Concerne" value="${esc(l.Client_Concerne||'')}" style="width:110px"></td>
     <td><button class="rm" data-rm="${l._k}" title="${l._st==='del'?'Annuler la suppression':'Supprimer la ligne'}">${l._st==='del'?'↺':'🗑'}</button></td></tr>`;
@@ -5128,6 +5140,7 @@ function arcAnalyse(pages,c){
     const d=Math.round((x.ma-l.mb)*100)/100;if(Math.abs(d)>tolC)l.ecarts.push('mtt');else if(Math.abs(d)>=0.01)l.arrondi={ma:x.ma,d,centimes:true};
   });
   r.enPlus.forEach(x=>{delete x._ns;delete x._i;});
+  r.fraisTxt=txt.filter(t=>ARC_FRAIS.test(t)).map(t=>({t,n:(t.match(/\d[\d\s.]*,\d{2}/g)||[]).map(arcNum).filter(v=>v!=null)}));
   // colonne « Délai » du tableau (CAHORS…) : la date la plus tardive lue sur les lignes d'articles retrouvées
   if(!r.dispo&&txt.some(t0=>{const t=String(t0).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,'');return /delai|expedition|dateprevue/i.test(t)&&/ref|designation|description|quantit|article/i.test(t);})){const D=[...pris].map(i=>arcDate(txt[i])).filter(Boolean).sort();if(D.length)r.dispo=D[D.length-1];}
   const L=r.lignes;
@@ -5146,18 +5159,31 @@ function arcFusion(R,c){
   r.numTrouve=R.some(x=>x.r.numTrouve);
   r.totalHT=U.every(x=>x.r.totalHT!=null)?Math.round(U.reduce((t,x)=>t+x.r.totalHT,0)*100)/100:null;
   const refsBC=new Set(lignes.filter(l=>l.trouve).map(l=>arcNorm(l.ref)));
+  r.fraisTxt=U.flatMap(x=>x.r.fraisTxt||[]);
   r.enPlus=[];U.forEach(x=>x.r.enPlus.forEach(e=>{if(!refsBC.has(arcNorm(e.ref))&&!r.enPlus.some(y=>arcNorm(y.ref)===arcNorm(e.ref)))r.enPlus.push(e);}));
   r.nbEcarts=lignes.filter(l=>l.ecarts.length).length;r.nbAbsents=lignes.filter(l=>!l.trouve).length;
   arcBilan(r);
   return r;
 }
-// Total et conformité ; l'écart venant de l'arrondi des prix dans Image est mis à part
+// Total et conformité. Mis à part : l'arrondi des prix dans Image, et les frais du fournisseur (port, dossier, forfait…) :
+// ils sont acceptés en général, on les signale pour la case « Frais frs » du dossier conteneur
+const ARC_FRAIS=/\bport\b|frais|forfait|transport|emballage|dossier|palette|consign|participation|\btaxe|fret|administratif/i;
 function arcBilan(r){
-  const L=r.lignes;
+  const L=r.lignes,tolC=Math.max(0.05,param('ARC_TOL_EUR')||0);
   r.ecartArrondi=Math.round(L.filter(l=>l.trouve&&l.arrondi).reduce((t,l)=>t+l.arrondi.d,0)*100)/100;
   r.ecartTotal=r.totalHT!=null&&r.totalBC!=null?Math.round((r.totalHT-r.totalBC)*100)/100:null;
-  r.ecartReste=r.ecartTotal==null?0:Math.round((r.ecartTotal-r.ecartArrondi)*100)/100;
-  r.conforme=r.numTrouve&&!r.nbEcarts&&!r.nbAbsents&&Math.abs(r.ecartReste)<0.05&&!r.enPlus.some(x=>x.ma);
+  r.fraisL=r.enPlus.filter(x=>x.ma>0&&ARC_FRAIS.test(x.ref+' '+x.des));r.artPlus=r.enPlus.filter(x=>!r.fraisL.includes(x));
+  let frais=r.fraisL.reduce((t,x)=>t+x.ma,0);r.fraisPort=0;
+  if(r.ecartTotal!=null){
+    // ce que le total ARC a en plus une fois retirés les écarts déjà expliqués ligne par ligne
+    const dl=L.filter(l=>l.trouve&&l.ecarts.length&&l.ma!=null&&l.mb!=null).reduce((t,l)=>t+(l.ma-l.mb),0),abs=L.filter(l=>!l.trouve).reduce((t,l)=>t+(l.mb||0),0);
+    let res=Math.round((r.ecartTotal-r.ecartArrondi-frais-dl+abs-r.artPlus.reduce((t,x)=>t+(x.ma||0),0))*100)/100;
+    // frais de port & co. écrits dans le pied de l'ARC (« Frais de port 40,00 ») : ils expliquent le reste
+    if(res>tolC&&(r.fraisTxt||[]).some(x=>x.n.some(v=>Math.abs(v-res)<=tolC))){r.fraisPort=res;frais+=res;res=0;}
+    r.ecartReste=res;
+  }else r.ecartReste=0;
+  r.frais=Math.round(frais*100)/100;
+  r.conforme=r.numTrouve&&!r.nbEcarts&&!r.nbAbsents&&Math.abs(r.ecartReste)<0.05&&!r.artPlus.some(x=>x.ma);
 }
 async function cmdControleArc(c,buf){return arcAnalyse(await cmdRangees(buf),c);}
 const arcEur=v=>v==null?'—':fmtEur(v);
@@ -5167,18 +5193,37 @@ function arcResume(r){
   const p=[];
   const arrTxt=r.ecartArrondi?`petites différences ignorées (centimes, arrondis Image), facture attendue ${r.ecartArrondi>0?'+':''}${fmtEur(r.ecartArrondi)} vs BC`:'';
   const rap=r.lignes.filter(l=>l.rapproche).map(l=>`${l.ref} confirmé sous la réf. ${l.variante} (même quantité et même prix)`);
-  if(r.conforme){p.push('conforme au BC');rap.forEach(x=>p.push(x));if(arrTxt)p.push(arrTxt);}
+  const frTxt=r.frais>0?`frais fournisseur ${fmtEur(r.frais)} (${[...r.fraisL.map(x=>`${x.ref} ${fmtEur(x.ma)}`),r.fraisPort?`port ${fmtEur(r.fraisPort)}`:''].filter(Boolean).join(' + ')}), à mettre dans « Frais frs » du dossier conteneur`:'';
+  if(r.conforme){p.push('conforme au BC');rap.forEach(x=>p.push(x));if(arrTxt)p.push(arrTxt);if(frTxt)p.push(frTxt);}
   else{
     if(!r.numTrouve)p.push('notre n° de commande absent de l’ARC');
     rap.forEach(x=>p.push(x));
     r.lignes.filter(l=>l.ecarts.length).forEach(l=>{const x=[];if(l.ecarts.includes('lire'))x.push('illisible sur l’ARC scanné, à vérifier');if(l.ecarts.includes('qte'))x.push(`qté ${fmtN(l.qa,2)} au lieu de ${fmtN(l.qb,2)}`);if(l.ecarts.includes('prix'))x.push(`prix ${arcPx(l.pa)} au lieu de ${arcPx(l.pb)}`);if(l.ecarts.includes('mtt'))x.push(`montant ${arcEur(l.ma)} au lieu de ${arcEur(l.mb)}`);p.push(`${l.ref} ${x.join(', ')}`);});
     r.lignes.filter(l=>!l.trouve).forEach(l=>p.push(`${l.ref} absent de l’ARC`));
-    r.enPlus.filter(x=>x.ma).forEach(x=>p.push(`${x.ref} en plus sur l’ARC (${arcEur(x.ma)})`));
-    if(arrTxt)p.push(arrTxt);
+    (r.artPlus||r.enPlus).filter(x=>x.ma).forEach(x=>p.push(`${x.ref} en plus sur l’ARC (${arcEur(x.ma)})`));
+    if(arrTxt)p.push(arrTxt);if(frTxt)p.push(frTxt);
     if(r.ecartTotal&&Math.abs(r.ecartReste)>=0.05)p.push(`total ${arcEur(r.totalHT)} (${r.ecartTotal>0?'+':''}${fmtEur(r.ecartTotal)} vs BC)`);
   }
   return `[ARC] ${r.conforme?'✓':'⚠'} ${r.numArc?r.numArc+' ':''}${r.dateArc?'du '+fmtD(r.dateArc)+' ':''}: ${p.join(' ; ')}${r.dispo?' · livraison annoncée '+fmtD(r.dispo):''}`;
 }
+// « 👉 À faire » : une phrase d'action par problème, avec les vrais chiffres (rien si tout est conforme)
+function arcAFaire(c,r){
+  const A=[],art=l=>l.ref2?`l’article <b>${esc(l.ref2)}</b>`:`l’article <b>${esc(l.ref)}</b>`;
+  if(!r.numTrouve)A.push(`Vérifie que cet ARC correspond bien à la commande <b>${esc(c.Title||'')}</b> : notre n° n’y figure pas.`);
+  r.lignes.filter(l=>l.rapproche).forEach(l=>A.push(`Dans Image, sur ${art(l)}, remplace la réf. fournisseur ${esc(l.ref)} par <b>${esc(l.variante)}</b>. À faire une seule fois.`));
+  r.lignes.filter(l=>l.trouve&&l.ecarts.length).forEach(l=>{
+    if(l.ecarts.includes('lire'))A.push(`${art(l)} : vérifie cette ligne à l’œil sur le PDF (ARC scanné, chiffres illisibles).`);
+    if(l.ecarts.includes('qte'))A.push(`${art(l)} : le fournisseur confirme <b>${fmtN(l.qa,2)}</b> au lieu de ${fmtN(l.qb,2)}. Demande-lui pourquoi (colisage ? rupture ?). Si tu acceptes, corrige le BC dans Image.`);
+    if(l.ecarts.includes('prix'))A.push(`${art(l)} : le fournisseur annonce <b>${arcPx(l.pa)}</b> au lieu de ${arcPx(l.pb)}. Demande-lui pourquoi. Si son prix est le bon, corrige le prix dans Image.`);
+    else if(l.ecarts.includes('mtt'))A.push(`${art(l)} : montant <b>${arcEur(l.ma)}</b> au lieu de ${arcEur(l.mb)}. Demande-lui pourquoi. Si son prix est le bon, corrige le prix dans Image.`);});
+  r.lignes.filter(l=>!l.trouve).forEach(l=>A.push(`${art(l)} n’est pas confirmé : demande au fournisseur s’il est en rupture ou oublié.`));
+  (r.artPlus||[]).filter(x=>x.ma).forEach(x=>A.push(`<b>${esc(x.ref)}</b> ${esc(x.des||'')} est sur l’ARC mais pas sur notre BC (${arcEur(x.ma)}) : vérifie avec le fournisseur.`));
+  if(r.frais>0)A.push(`Mets <b>${fmtEur(r.frais)}</b> dans la case « Frais frs » de la commande ${esc(c.Title||'')} dans le dossier conteneur.`);
+  if(r.ecartTotal&&Math.abs(r.ecartReste)>=0.05)A.push(`Le total de l’ARC (${arcEur(r.totalHT)}) ne colle pas au BC sans explication (${r.ecartReste>0?'+':''}${fmtEur(r.ecartReste)}) : regarde le pied de l’ARC.`);
+  return A;
+}
+function arcAFaireHtml(c,r){const A=arcAFaire(c,r);if(!A.length)return '';
+  return `<div style="margin-top:10px;border:2px solid #1d4ed8;background:#eff6ff;border-radius:8px;padding:8px 12px"><div style="font-weight:700;color:#1d4ed8;margin-bottom:4px">👉 À faire</div><ol style="margin:0;padding-left:20px;font-size:13px;line-height:1.5">${A.map(x=>`<li>${x}</li>`).join('')}</ol></div>`;}
 function arcHtml(c,r){
   if(!r.texte)return `<p>Ce PDF est une image (scan) : le portail ne peut pas le lire. Il est joint à la commande ; contrôle-le à l’œil.</p>`;
   const cl=e=>e?'style="color:var(--red);font-weight:700"':'';
@@ -5194,6 +5239,7 @@ function arcHtml(c,r){
   return `${tete}<div class="tblwrap" style="max-height:330px"><table class="ltable" style="min-width:0;font-size:12.5px"><thead><tr><th>Réf.</th><th>Désignation (BC)</th><th class="r">Qté BC</th><th class="r">Qté ARC</th><th class="r">Prix BC</th><th class="r">Prix ARC</th><th class="r">Mtt BC</th><th class="r">Mtt ARC</th></tr></thead>
     <tbody>${lig}${plus}</tbody><tfoot><tr><td colspan="6" class="r"><b>Total HT</b></td><td class="r"><b>${arcEur(r.totalBC)}</b></td><td class="r" ${cl(dt&&Math.abs(r.ecartReste)>=0.05)}><b>${arcEur(r.totalHT)}</b></td></tr></tfoot></table></div>
     <div style="margin-top:10px;font-weight:600;color:${r.conforme?'var(--green)':'var(--red)'}">${r.conforme?'✓ ARC conforme au BC.':`⚠ ${[r.nbEcarts?r.nbEcarts+' ligne(s) en écart':'',r.nbAbsents?r.nbAbsents+' ligne(s) non retrouvée(s)':'',dt&&Math.abs(r.ecartReste)>=0.05?`total ${dt>0?'+':''}${fmtEur(dt)}`:''].filter(Boolean).join(' · ')||'à vérifier'} : à régler avec le fournisseur avant le BPA (et mettre Image à jour si son prix est le bon).`}</div>
+    ${arcAFaireHtml(c,r)}
     ${r.ecartArrondi?`<div style="font-size:12.5px;margin-top:4px;color:#2563eb">ℹ Petites différences ignorées (centimes, prix arrondis à 2 décimales dans Image) : la facture devrait faire ${r.ecartArrondi>0?'+':''}${fmtEur(r.ecartArrondi)} par rapport au BC. Ce n’est pas un écart à régler avec le fournisseur.</div>`:''}
     ${r.lignes.some(l=>l.trouve&&(l.ecarts.includes('qte')))?'<div class="muted" style="font-size:12px;margin-top:4px">Un écart de quantité peut venir d’une unité différente (mètres au lieu de barres, carton au lieu de pièce).</div>':''}`;
 }
