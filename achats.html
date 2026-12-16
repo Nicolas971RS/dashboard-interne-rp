@@ -5105,13 +5105,24 @@ function arcAnalyse(pages,c){
   // lignes de l'ARC absentes du BC (ex. palettes consignées, frais)
   rows.forEach((row,i)=>{
     if(pris.has(i)||!row.items.length)return;const t0=row.items[0].s;
-    if(!/^[A-Z0-9][A-Z0-9.\-\/]{1,20}$/i.test(t0)||/^(total|page|date|tva|n°)$/i.test(t0))return;
+    if(!/^[A-Z0-9][A-Z0-9_.\-\/]{1,20}$/i.test(t0)||/^(total|page|date|tva|n°)$/i.test(t0))return;
     const dec=row.items.filter(it=>/\d,\d{2}/.test(it.s)&&arcNum(it.s)!=null);if(dec.length<2)return;
     if(!row.items.some(it=>arcNum(it.s)==null&&/[a-zA-Z]{3,}/.test(it.s)))return;
     if(RX_TOT.some(rx=>rx.test(txt[i]))||/T\.?V\.?A|T\.?T\.?C|base/i.test(txt[i]))return;
     const ns=row.items.map(it=>arcNum(it.s)).filter(n=>n!=null);
-    r.enPlus.push({ref:t0,des:row.items.slice(1).filter(it=>arcNum(it.s)==null).map(it=>it.s).join(' '),ma:ns[ns.length-1]});
+    r.enPlus.push({ref:t0,des:row.items.slice(1).filter(it=>arcNum(it.s)==null).map(it=>it.s).join(' '),ma:ns[ns.length-1],_ns:ns});
   });
+  // le fournisseur confirme avec SA référence (APREAU 16CA320-B ↔ BC 10760032) : une ligne absente du BC et une ligne « en plus »
+  // de même quantité et même montant (à la tolérance près) sont le même article — seulement si l'appariement est unique
+  const tolC=Math.max(0.05,param('ARC_TOL_EUR')||0);
+  r.lignes.filter(l=>!l.trouve&&l.qb>0).forEach(l=>{
+    const ok=x=>x._ns.some(n=>Math.abs(n-l.qb)<0.001)&&l.mb!=null&&Math.abs(x.ma-l.mb)<=Math.max(tolC,l.mb*0.05);
+    const C=r.enPlus.filter(ok);if(C.length!==1)return;if(r.lignes.filter(z=>!z.trouve&&z.qb>0&&ok.call(null,C[0])&&Math.abs(z.qb-l.qb)<0.001&&Math.abs((z.mb||0)-(l.mb||0))<0.01).length!==1)return;
+    const x=C[0];r.enPlus.splice(r.enPlus.indexOf(x),1);
+    l.trouve=true;l.variante=x.ref;l.qa=l.qb;l.ma=x.ma;l.pa=Math.round(x.ma/l.qb*10000)/10000;
+    const d=Math.round((x.ma-l.mb)*100)/100;if(Math.abs(d)>tolC)l.ecarts.push('mtt');else if(Math.abs(d)>=0.01)l.arrondi={ma:x.ma,d,centimes:true};
+  });
+  r.enPlus.forEach(x=>delete x._ns);
   const L=r.lignes;
   r.nbEcarts=L.filter(l=>l.ecarts.length).length;r.nbAbsents=L.filter(l=>!l.trouve).length;
   r.totalBC=c.Montant_HT!=null?c.Montant_HT:Math.round(L.reduce((s,l)=>s+(l.mb||0),0)*100)/100;
