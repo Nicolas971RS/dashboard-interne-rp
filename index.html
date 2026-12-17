@@ -2125,19 +2125,35 @@ function espritTextes(a){
   if(ph&&msg.startsWith(ph))msg=msg.slice(ph.length).trim();
   return {phrase:ph||msg,message:ph?msg:''};
 }
+// Nouvelle phrase = pas encore ouverte sur ce poste et publiée il y a moins de 7 jours → bandeau navy + badge NOUVEAU.
+// Un clic l'ouvre, la marque comme vue (localStorage) et la remet en turquoise calme.
+let _espritOuvert=false;
+function espritEstNouvelle(a){
+  try{if(localStorage.getItem('rp_esprit_vu')===String(a.ID))return false;}catch(e){}
+  const c=f(a,'Created');return !c||(Date.now()-new Date(c).getTime())<7*864e5;
+}
+function espritClic(){
+  const a=espritActuelle();if(!a)return;
+  try{localStorage.setItem('rp_esprit_vu',String(a.ID));}catch(e){}
+  _espritOuvert=!_espritOuvert;renderEsprit();
+}
 function renderEsprit(){
   const host=document.getElementById('esprit-semaine');if(!host)return;
   const a=espritActuelle(),ed=espritEditeur();
   if(!a){host.innerHTML=ed?`<div style="margin:0 0 12px"><button class="btn" onclick="publierEsprit()" style="height:28px;font-size:11.5px;color:#00838f;border-color:#b2e0e5">✦ Publier l'état d'esprit de la semaine</button></div>`:'';return;}
-  const {phrase,message}=espritTextes(a);
-  host.innerHTML=`<div style="background:#e0f5f7;border:1px solid #b2e0e5;border-left:4px solid #00838f;border-radius:8px;padding:8px 14px;margin:0 0 12px;color:#0a1f3d">
+  if(!document.getElementById('esprit-css')){const st=document.createElement('style');st.id='esprit-css';st.textContent='@keyframes espritPulse{0%,100%{box-shadow:0 0 0 0 rgba(0,151,167,.55)}50%{box-shadow:0 0 0 7px rgba(0,151,167,0)}}';document.head.appendChild(st);}
+  const {phrase,message}=espritTextes(a),neuf=espritEstNouvelle(a);
+  const c=neuf?{bg:'linear-gradient(90deg,#0a1f3d,#0e2d57)',bd:'#0e2d57',lab:'#7fdbe3',txt:'#fff',sig:'#b9c8d8',sep:'rgba(255,255,255,.25)',msg:'#e0f5f7'}
+             :{bg:'#e0f5f7',bd:'#b2e0e5',lab:'#00838f',txt:'#0a1f3d',sig:'#4b6475',sep:'#9fd3d9',msg:'#163e75'};
+  host.innerHTML=`<div onclick="espritClic()" title="${neuf?'Nouvelle phrase — clique pour lire le message':'Voir le message'}" style="cursor:pointer;background:${c.bg};border:1px solid ${c.bd};border-left:4px solid #00838f;border-radius:8px;padding:${neuf?'11px 14px':'8px 14px'};margin:0 0 12px;color:${c.txt};${neuf?'animation:espritPulse 2s ease-in-out infinite':''}">
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-      <span style="font-size:10.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#00838f;white-space:nowrap">✦ État d'esprit de la semaine</span>
-      <span ${message?`onclick="const m=document.getElementById('esprit-msg');m.style.display=m.style.display==='none'?'block':'none'" title="Voir le message" style="cursor:pointer;`:'style="'}flex:1;min-width:200px;font-size:14px;font-weight:700;line-height:1.35">« ${_annEsc(phrase)} »</span>
-      <span style="font-size:11px;font-style:italic;color:#4b6475;white-space:nowrap">L'esprit Réseaux Plus</span>
-      ${ed?`<button onclick="publierEsprit()" title="Changer la phrase" style="background:none;border:none;color:#00838f;cursor:pointer;font-size:13px;padding:2px 4px">✏️</button>`:''}
+      ${neuf?`<span style="background:#00838f;color:#fff;font-size:10px;font-weight:800;letter-spacing:.08em;border-radius:4px;padding:2px 7px">NOUVEAU</span>`:''}
+      <span style="font-size:10.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:${c.lab};white-space:nowrap">✦ État d'esprit de la semaine</span>
+      <span style="flex:1;min-width:200px;font-size:${neuf?'15px':'14px'};font-weight:700;line-height:1.35">« ${_annEsc(phrase)} »</span>
+      <span style="font-size:11px;font-style:italic;color:${c.sig};white-space:nowrap">L'esprit Réseaux Plus</span>
+      ${ed?`<button onclick="event.stopPropagation();publierEsprit()" title="Changer la phrase" style="background:none;border:none;color:${c.lab};cursor:pointer;font-size:13px;padding:2px 4px">✏️</button>`:''}
     </div>
-    ${message?`<div id="esprit-msg" style="display:none;margin-top:8px;padding-top:8px;border-top:1px dashed #9fd3d9;font-size:12.5px;line-height:1.5;color:#163e75;white-space:pre-line">${_annEsc(message)}</div>`:''}
+    ${message&&_espritOuvert?`<div style="margin-top:8px;padding-top:8px;border-top:1px dashed ${c.sep};font-size:12.5px;line-height:1.5;color:${c.msg};white-space:pre-line">${_annEsc(message)}</div>`:''}
   </div>`;
 }
 async function publierEsprit(){
