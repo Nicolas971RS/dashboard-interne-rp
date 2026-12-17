@@ -180,6 +180,7 @@ const C={
 const QS=new URLSearchParams(location.search);
 const DEMO=QS.has('demo');
 const DT_LISTE='Demandes_Terrain';
+const REGLES_DEFAUT=[['140Y025','146001'],['140Y032','146004'],['140Y040','146005'],['140Y050','146006']].map(([a,b],i)=>({ID:-i-1,Article_Principal:a,Article_Requis:b,Ratio:1,Actif:true}));
 const DEF={COEF_REF:1.30,TVA_PC:8.5,DEVIS_VALIDITE_J:8,RAL_MAX_J:180,TERRAIN_MDC_HEURES:48};
 
 // ═══ UTILITAIRES ═══
@@ -311,6 +312,23 @@ function totauxDevis(lignes,tvaPc){
   ht=arr2(ht);const taux=[...parTaux.entries()].sort((a,b)=>b[0]-a[0]).map(([t,base])=>({t,base:arr2(base),tva:arr2(base*t/100)}));
   const tva=arr2(taux.reduce((x,y)=>x+y.tva,0));return {ht,tva,ttc:arr2(ht+tva),taux};
 }
+// Règles de dépendance (liste Regles_Dependance, comme le Dashboard et le portail Scan) : un robinet PEC se vend avec son embase.
+// Non bloquant : on liste ce qui manque dans la demande. Article_Requis = plusieurs réf. possibles (« ; »), une seule suffit.
+function reglesNormees(L){
+  return (L||[]).filter(r=>r.Actif===undefined||r.Actif===true||r.Actif===1||r.Actif==='Oui'||r.Actif==='1').map(r=>({id:r.ID,principal:normRef(r.Article_Principal||r.Title),
+    prefixe:/pr[ée]fixe/i.test(String(r.Type_Correspondance&&r.Type_Correspondance.Value||r.Type_Correspondance||'')),
+    requis:String(r.Article_Requis||'').split(/[;,]/).map(normRef).filter(Boolean),ratio:+r.Ratio>0?+r.Ratio:1})).filter(r=>r.principal&&r.requis.length);
+}
+function manquesDependance(lignes,regles){
+  const qte=new Map();for(const l of lignes){const k=normRef(l.ref);qte.set(k,(qte.get(k)||0)+(+l.qte||0));}
+  const besoin=new Map();   // une entrée par groupe d'articles requis
+  for(const l of lignes){const k=normRef(l.ref);
+    for(const r of regles){if(!(r.prefixe?k.startsWith(r.principal):k===r.principal))continue;
+      const g=r.requis.join(';');const e=besoin.get(g)||{requis:r.requis,principaux:[],q:0};e.principaux.push(l.ref);e.q+=(+l.qte||0)*r.ratio;besoin.set(g,e);}}
+  const out=[];
+  for(const e of besoin.values()){const pres=e.requis.reduce((x,k)=>x+(qte.get(k)||0),0);if(pres<e.q)out.push({...e,present:pres,manque:e.q-pres});}
+  return out;
+}
 // TER-PURE-FIN
 
 // ═══ AUTHENTIFICATION (PKCE, jeton gardé sur le téléphone pour ne pas se reconnecter à chaque ouverture) ═══
@@ -429,7 +447,7 @@ async function lireFichier(p){
 }
 
 // ═══ ÉTAT ═══
-const S={par:{},arts:[],idx:new Map(),src:'',srcDate:'',srcNom:'',cols:null,ann:[],sess:[],lsc:[],dt:[],ral:null,ralErr:'',cmd:[],lcmd:[],frs:[],clients:null,valideurs:[],vue:'stock',charge:false};
+const S={regles:reglesNormees(REGLES_DEFAUT),par:{},arts:[],idx:new Map(),src:'',srcDate:'',srcNom:'',cols:null,ann:[],sess:[],lsc:[],dt:[],ral:null,ralErr:'',cmd:[],lcmd:[],frs:[],clients:null,valideurs:[],vue:'stock',charge:false};
 const P=k=>{const v=S.par[k];const n=parseFloat(String(v??'').replace(',','.'));return isFinite(n)?n:DEF[k];};
 const PS=(k,d='')=>{const v=S.par[k];return v==null||String(v).trim()===''?d:String(v).trim();};
 const coefRef=()=>{const v=parseFloat(String(S.par.TERRAIN_COEF_REF??'').replace(',','.'));return isFinite(v)&&v>0?v:DEF.COEF_REF;};
@@ -506,6 +524,8 @@ async function chargerMouvements(){
       S.lsc=ids.size?(await spAll(C.bc,'Lignes_Scan',['ID','Session_ScanId','Reference_Article','Quantite_Attendue','Quantite_Scannee'])).filter(l=>ids.has(+l.Session_ScanId)):[];
     }).catch(e=>{console.warn('[Sessions]',e.message);S.sess=[];S.lsc=[];}));
   t.push(chargerDemandes());
+  t.push(spAll(C.bc,'Regles_Dependance',['ID','Title','Article_Principal','Type_Correspondance','Article_Requis','Ratio','Actif'])
+    .then(x=>{const r=reglesNormees(x);if(r.length)S.regles=r;}).catch(e=>console.warn('[Règles] liste illisible, règles par défaut',e.message)));
   await Promise.all(t);
 }
 async function chargerDemandes(){
@@ -645,6 +665,8 @@ function ouvrirFiche(code,maj){
     <div class="kpi"><i>En préparation</i><b>${fmtQ(e.qPrep+e.qDt)}</b></div>
   </div>`;
   if(a.double)h+=`<div class="warn">⚠️ Référence en double dans Image : les stocks des deux fiches sont additionnés.</div>`;
+  for(const r of requisDe(a.code)){const b=S.idx.get(r.requis[0]);const eb=b?etatArticle(b):null;
+    h+=`<div class="warn">🔗 Se vend avec ${r.requis.length>1?'l’un de ':'l’embase '}<b>${esc(r.requis.join(' / '))}</b>${b?' — '+esc(b.lib):''}${eb&&eb.dispo!=null?` · dispo <b>${fmtQ(eb.dispo)}</b>`:''}. Pense à l’ajouter à la demande.</div>`;}
   if(a.horsStock)h+=`<div class="note">Article non géré en stock dans Image (commande à la demande).</div>`;
   h+=`<div class="note">Dispo estimé = stock Image − mises de côté − préparations en cours. Un BL validé dans Image après l'heure de l'export n'est pas encore retiré.</div>`;
   // Détails
@@ -707,6 +729,8 @@ function ajouterPanier(a,e){
   const i=PAN.lignes.findIndex(x=>normRef(x.ref)===normRef(a.code));
   if(i>=0)PAN.lignes[i]=l;else PAN.lignes.push(l);
   panSave();fermerFiche();
+  const md=manquesDependance(PAN.lignes,S.regles).find(m=>m.principaux.some(r=>normRef(r)===normRef(a.code)));
+  if(md){toast(`✓ ${a.code} ajouté — ⚠️ il faut aussi ${fmtQ(md.manque)} × ${md.requis.join(' / ')} (embase) : ouvre « Demande » pour l'ajouter en un clic`,'wa');if(S.vue==='panier')renderPanier();return;}
   if(S.vue==='panier'){PAN_RECH='';renderPanier();const r=$('pAdd');if(r)r.scrollIntoView({block:'center'});toast(`✓ ${a.code} × ${fmtQ(q)} ajouté — cherche un autre article ou envoie la demande`,'ok');}
   else toast(`✓ ${a.code} × ${fmtQ(q)} dans ta demande (${PAN.lignes.length} article${PAN.lignes.length>1?'s':''}) — tu peux en ajouter d'autres`,'ok');
 }
@@ -721,6 +745,27 @@ function resultatsAjout(){
       <div style="text-align:right;font-size:12px;white-space:nowrap"><b style="font-size:16px;color:${clsDispo(e.dispo,a.stock)==='p-ko'?'var(--red)':clsDispo(e.dispo,a.stock)==='p-wa'?'var(--amber)':'var(--green)'}">${fmtQ(e.dispo)}</b><br>dispo</div></div>`;}).join('')}</div>`
     :`<div class="muted" style="font-size:13px;padding:8px 2px">Aucun article pour « ${esc(q)} ».</div>`;
 }
+const requisDe=code=>{const k=normRef(code);return S.regles.filter(r=>r.prefixe?k.startsWith(r.principal):k===r.principal);};
+function blocDependances(){
+  const M=manquesDependance(PAN.lignes,S.regles);if(!M.length)return '';
+  return M.map(m=>{const ref=m.requis[0];const a=S.idx.get(ref);const e=a?etatArticle(a):null;
+    return `<div class="warn" style="margin:0 0 10px"><b>🔗 ${esc(m.principaux.join(', '))}</b> se vend avec ${m.requis.length>1?'l’un de ':''}<b>${esc(m.requis.join(' / '))}</b>${a?' ('+esc(a.lib)+')':''}.<br>
+      Il en faut <b>${fmtQ(m.q)}</b>, la demande en contient <b>${fmtQ(m.present)}</b>.${e&&e.dispo!=null?` Dispo : <b>${fmtQ(e.dispo)}</b>${e.dispo<m.manque?' — <b>pas assez en stock</b> : prévenir le client':''}.`:''}
+      ${a?`<button class="btn b-navy" style="margin-top:8px;padding:10px" data-pdep="${esc(ref)}" data-pdepq="${m.manque}">＋ Ajouter ${esc(ref)} × ${fmtQ(m.manque)}</button>`:''}
+      <div class="muted" style="font-size:12px;margin-top:6px">Non bloquant : tu peux envoyer sans, si le client a déjà ses embases.</div></div>`;}).join('');
+}
+function ajouterRequis(ref,q){
+  const a=S.idx.get(normRef(ref));if(!a)return;lirePanierForm();
+  const i=PAN.lignes.findIndex(l=>normRef(l.ref)===normRef(ref));
+  if(i>=0)PAN.lignes[i].qte=(+PAN.lignes[i].qte||0)+q;
+  else PAN.lignes.push({ref:a.code,des:a.lib,qte:q,stock:a.stock,dispo:etatArticle(a).dispo,frs:a.frs,tva:tvaArt(a),puHT:a.pv&&a.pv[4]?a.pv[4].ht:null,pv4:a.pv&&a.pv[4]?a.pv[4].ht:null});
+  panSave();renderPanier();toast(`✓ ${a.code} × ${fmtQ(q)} ajouté`,'ok');
+}
+// Avant d'envoyer : confirmation si une embase manque (non bloquant)
+function confirmeDependances(){
+  const M=manquesDependance(PAN.lignes,S.regles);if(!M.length)return true;
+  return confirm(M.map(m=>`${m.principaux.join(', ')} : il manque ${fmtQ(m.manque)} × ${m.requis.join(' / ')}`).join('\n')+'\n\nEnvoyer quand même (le client a déjà ses embases) ?');
+}
 function majBadge(){const b=$('bdgPanier');const n=PAN.lignes.length;b.textContent=n;b.classList.toggle('hidden',!n);}
 
 // ─── Panier / demande ───
@@ -733,7 +778,7 @@ function renderPanier(){
   if(!PAN.lignes.length){box.innerHTML=`<div class="empty" style="padding:18px 10px">🧺 Ta demande est vide.<br>Cherche ci-dessous les articles à ajouter.</div>`+ajout;resultatsAjout();return;}
   const manques=PAN.lignes.filter(l=>manqueLigne(l)>0);
   const tot=totauxDevis(PAN.lignes.filter(l=>puHT(l,tva())),tva());
-  box.innerHTML=`<div class="card"><div style="font-weight:800;color:var(--navy);margin-bottom:4px">Articles (${PAN.lignes.length})</div>
+  box.innerHTML=blocDependances()+`<div class="card"><div style="font-weight:800;color:var(--navy);margin-bottom:4px">Articles (${PAN.lignes.length})</div>
     ${PAN.lignes.map((l,i)=>{const m=manqueLigne(l);return `<div class="cl"><div class="c"><b class="mono">${esc(l.ref)}</b><div style="color:var(--text2);font-size:13px">${esc(l.des)}</div>
       <div style="font-size:12px;margin-top:2px">${m>0?`<span class="pill p-ko">manque ${fmtQ(m)}</span>`:`<span class="pill p-ok">dispo</span>`}${puHT(l,tva())?` <span class="muted">${fmtE(puHT(l,tva()))} HT</span>`:''}</div></div>
       <input inputmode="decimal" data-pq="${i}" value="${fmtQ(l.qte)}"><button class="del" data-pdel="${i}">✕</button></div>`;}).join('')}
@@ -807,7 +852,7 @@ async function creerDemande(type){
   const d=await spPost(C.bc,DT_LISTE,body);S.dt.push(d);return d;
 }
 async function actionCote(){
-  if(!controlesDemande('cote'))return;
+  if(!controlesDemande('cote')||!confirmeDependances())return;
   const manques=PAN.lignes.filter(l=>manqueLigne(l)>0);
   if(manques.length&&!confirm(`${manques.length} article(s) ne sont pas entièrement disponibles. Mettre de côté quand même ce qui est demandé ?`))return;
   busy('Envoi de la mise de côté…');
@@ -873,7 +918,7 @@ function accepterDevis(id){
   };
 }
 async function actionPrep(){
-  if(!controlesDemande('prep'))return;
+  if(!controlesDemande('prep')||!confirmeDependances())return;
   busy('Envoi de la demande de préparation…');
   try{const d=await creerDemande('Préparation');finDemande(`✓ ${d.Title} : préparation demandée pour le ${fmtD(PAN.date)}. Un vendeur la transmet au magasin.`);}
   catch(e){erreur(e);}finally{busy();}
@@ -932,7 +977,7 @@ async function pdfDevis(num,lignes,client,chantier,auteur){
   return doc.save();
 }
 async function actionDevis(){
-  if(!controlesDemande('devis'))return;
+  if(!controlesDemande('devis')||!confirmeDependances())return;
   const sansPrix=PAN.lignes.filter(l=>!(puHT(l,tva())>0));
   if(sansPrix.length){toast(`Prix manquant pour : ${sansPrix.map(l=>l.ref).join(', ')} (ouvre l'article et indique le prix).`,'wa');return;}
   busy('Création du devis…');
@@ -1122,6 +1167,7 @@ function brancher(){
   $('nav').addEventListener('click',e=>{const b=e.target.closest('button[data-v]');if(b){if(S.vue==='panier')lirePanierForm();vue(b.dataset.v);}});
   $('panier').addEventListener('click',e=>{
     const del=e.target.closest('[data-pdel]');if(del){lirePanierForm();PAN.lignes.splice(+del.dataset.pdel,1);panSave();renderPanier();return;}
+    const dep=e.target.closest('[data-pdep]');if(dep){ajouterRequis(dep.dataset.pdep,+dep.dataset.pdepq);return;}
     const ad=e.target.closest('[data-padd]');if(ad){lirePanierForm();FICHE_COEF=null;ouvrirFiche(ad.dataset.padd);return;}
     const cli=e.target.closest('[data-cli]');if(cli){const c=(S.clients||[]).find(x=>x.ID===+cli.dataset.cli);if(c){PAN.client=c.Title;PAN.idClient=c.ID;$('pCli').value=c.Title;$('pCliSug').innerHTML='';panSave();}return;}
     const a=e.target.closest('[data-act]');if(!a)return;
