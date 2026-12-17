@@ -18933,6 +18933,7 @@ function dtCarte(d){
   const B=(lbl,fn,cls='navy')=>`<button class="btn ${cls}" style="height:28px;font-size:12px;white-space:nowrap" onclick="${fn}">${lbl}</button>`;
   let bt='';
   const expi=dtCoteExpiree(d)&&['Nouvelle','Prise en charge','Transmise','Prête'].includes(st);
+  const dxAcc=/^DX-/.test(d.Title||'')&&ty!=='Devis express'&&!d.Devis_Lie;
   if(expi)bt=B('↻ Prolonger 48 h',`dtProlonger(${d.ID})`)+B('✓ Clôturer',`dtCloturer(${d.ID})`,'');
   else if(st==='Nouvelle')bt=B('✋ Je prends',`dtPrendre(${d.ID})`)+B('✕ Refuser',`dtRefuser(${d.ID})`,'');
   else if(st==='Prise en charge')bt=(ty==='Devis express'?B('✅ Ressaisi dans Image',`dtDevisImage(${d.ID})`)+B('📄 PDF',`dtPdf(${d.ID})`,''):B('📲 Transmettre au magasin',`dtTransmettre(${d.ID})`))+B('✕ Refuser',`dtRefuser(${d.ID})`,'');
@@ -18945,10 +18946,11 @@ function dtCarte(d){
       <div><b style="font-family:var(--font-mono)">${dtEsc(d.Title)}</b> · <b>${dtEsc(ty)}</b> · <b>${dtEsc(d.Client||'?')}</b>${d.Chantier?' · '+dtEsc(d.Chantier):''} ${quand?'· '+quand:''}
         <span style="font-size:11.5px;opacity:.8"> — demandé par ${dtEsc(d.Demandeur||'?')}, il y a ${dtAge(d.Created)}</span></div>
       <div style="margin-top:3px">${lig}</div>
-      ${d.Commentaire?`<div style="font-style:italic;margin-top:2px">${dtEsc(d.Commentaire)}</div>`:''}
+      ${/^DX-/.test(d.Title||'')&&ty!=='Devis express'?`<div style="margin-top:3px;font-size:12px"><span style="background:#2e7d32;color:#fff;border-radius:4px;padding:1px 7px;font-weight:800;font-size:11px">✅ DEVIS ACCEPTÉ</span>${d.BC_Lie?' · '+dtEsc(d.BC_Lie):''} · ${d.Devis_Lie?'devis Image n° <b>'+dtEsc(d.Devis_Lie)+'</b>':'<b style="color:#b45309">devis pas encore ressaisi dans Image</b>'}</div>`:''}
+      ${d.Commentaire?`<div style="font-style:italic;margin-top:2px;white-space:pre-line">${dtEsc(d.Commentaire)}</div>`:''}
       <div style="margin-top:3px;font-size:12px">${etat}</div>
       ${expi?`<div style="margin-top:4px;font-size:12px;font-weight:700;color:#b91c1c">⏰ Délai de 48 h dépassé sans BL : l'article n'est plus réservé. Prolonge, ou clôture${d.ID_Session?' (et « Sans suite » sur la préparation dans Livraison Magasin pour remettre le matériel en rayon)':''}.</div>`:''}
-    </div><div style="display:flex;flex-direction:column;gap:5px;align-items:flex-end">${msgBtnPli(_k,_af,coul.bd)}${bt}</div></div>`;
+    </div><div style="display:flex;flex-direction:column;gap:5px;align-items:flex-end">${msgBtnPli(_k,_af,coul.bd)}${bt}${dxAcc?B('🧾 N° devis Image',`dtDevisImage(${d.ID})`,''):''}${/^DX-/.test(d.Title||'')&&ty!=='Devis express'?B('📄 PDF du devis',`dtPdf(${d.ID})`,''):''}</div></div>`;
 }
 // Relit la demande dans SharePoint avant d'écrire (deux vendeurs peuvent cliquer en même temps)
 async function dtRelire(id){
@@ -19036,9 +19038,9 @@ async function dtRefuser(id){
 }
 async function dtDevisImage(id){
   const d=(DATA.dt||[]).find(x=>x.ID===id);if(!d)return;
-  const n=await dtSaisie(`✅ Devis ${dtEsc(d.Title)} ressaisi dans Image`,`Indique le n° du devis Image pour <b>${dtEsc(d.Client||'')}</b>. Le devis express est alors clôturé.`,'N° du devis Image','Ex. 717790',true);
+  const n=await dtSaisie(`✅ Devis ${dtEsc(d.Title)} ressaisi dans Image`,`Indique le n° du devis Image pour <b>${dtEsc(d.Client||'')}</b>.${d.Type_Demande==='Devis express'?' Le devis express est alors clôturé.':' La demande continue (mise de côté / préparation).'}`,'N° du devis Image','Ex. 717790',true);
   if(!n)return;
-  try{const b={Statut:'Clôturée',Devis_Lie:n.slice(0,255)};await spPatch('sites/BondeCommande',DT_L,id,b);Object.assign(d,b);renderTerrain();toast(`✅ ${d.Title} → devis Image ${n}`);}
+  try{const b=d.Type_Demande==='Devis express'?{Statut:'Clôturée',Devis_Lie:n.slice(0,255)}:{Devis_Lie:n.slice(0,255)};await spPatch('sites/BondeCommande',DT_L,id,b);Object.assign(d,b);renderTerrain();toast(`✅ ${d.Title} → devis Image ${n}`);}
   catch(e){toast('🔴 '+e.message,'ko');}
 }
 async function dtCloturer(id){
