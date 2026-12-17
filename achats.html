@@ -5136,7 +5136,8 @@ function arcAnalyse(pages,c){
   const pris=new Set();
   const lireLigne=(row,refs)=>{
     const its=row.items.filter(it=>!refs.includes(arcNorm(it.s))&&!refs.some(r=>r.length>=5&&arcNorm(it.s).includes(r)&&arcNum(it.s)==null));
-    const ns=its.map(it=>arcNum(it.s)).filter(n=>n!=null);
+    // « 32,83 8207,50 » lus en un seul bloc sur un scan : on sépare les nombres
+    const ns=its.flatMap(it=>{const v=arcNum(it.s);if(v!=null)return [v];const t=String(it.s).trim().split(/\s+/);return t.length>1&&t.every(x=>/^\d+(,\d+)?$/.test(x))?t.map(arcNum):[];}).filter(n=>n!=null);
     const des=its.filter(it=>arcNum(it.s)==null).map(it=>it.s).join(' ');
     return {ns,des};
   };
@@ -5161,6 +5162,10 @@ function arcAnalyse(pages,c){
       const K=[l.Title,l.Ref_2].map(x=>coeur(arcNorm(x).replace(/[^A-Z0-9]/g,''))||coeur(String(x||'').trim())).filter(Boolean);
       if(K.length){const C=[];rows.forEach((row,i)=>{if(pris.has(i))return;const it=row.items.find(it=>{const t=String(it.s).split(/\s+/)[0];const k=coeur(t)||coeur(t.replace(/[.\/]/g,''));return k&&K.includes(k);});if(it)C.push([i,String(it.s).split(/\s+/)[0]]);});
         if(C.length===1){idx=C[0][0];variante=C[0][1];refs.push(arcNorm(variante));}}}
+    // réf. mal scannée au début (HUOT « sa .40150 » pour 88.40150) : la fin de la réf. (après le point, 5 car. et plus) + la bonne quantité sur une seule ligne
+    if(idx<0){const fin=arcNorm(String(l.Title||'').split(/[.\s]/).pop());if(fin.length>=5&&l.Quantite>0){const C=[];
+      rows.forEach((row,i)=>{if(pris.has(i))return;if(row.items.some(it=>{const n=arcNorm(it.s);return n===fin||(n.endsWith(fin)&&n.length<=fin.length+3);})&&row.items.some(it=>arcNum(it.s)===l.Quantite))C.push(i);});
+      if(C.length===1)idx=C[0];}}
     if(idx<0&&r.ocr){const k=arcNorm(l.Title);if(k.length>=5){const C=[];rows.forEach((row,i)=>{if(pris.has(i)||!row.items.length)return;const n=arcNorm(row.items[0].s);if(n.length>k.length&&n.length<=k.length+2&&n.startsWith(k))C.push([i,row.items[0].s]);});
       if(C.length===1){idx=C[0][0];refs.push(arcNorm(C[0][1]));}}}
     if(idx>=0)toks.forEach(t=>{if(!refs.includes(t))refs.push(t);});
@@ -5170,11 +5175,14 @@ function arcAnalyse(pages,c){
       pris.add(idx);const {ns}=lireLigne(rows[idx],refs);
       if(r.ocr){const x=arcLireOcr(rows[idx],refs,qb,pb,mb);if(x){o.qa=x.qa;o.pa=x.pa;o.ma=x.ma;o.ocrPartiel=!!x.partiel;}else{o.ocrIllisible=true;o.ecarts.push('lire');}}
       else if(ns.length){
-        const ma=ns[ns.length-1];let best=null;
+        let ma=ns[ns.length-1],best=null;
         // paires quantité × prix = montant ; on garde celle qui colle le mieux au BC, après conversion mètre → pièce s'il y a lieu
-        for(let a=0;a<ns.length-1;a++)for(let b=0;b<ns.length-1;b++){if(a===b||!ns[a]||!ns[b])continue;const q=ns[a],p=ns[b];
-          if(Math.abs(q*p-ma)<=Math.max(0.02,ma*0.001)){const t={qa:q,pa:p,qb,pb,des:o.des};arcConvMetre(t,rows[idx]);
-            const sc=(qb?Math.abs(t.qa-qb)/qb:Math.abs(q))+(pb?Math.abs(t.pa-pb)/pb:0)+(a<b?0:0.001);if(!best||sc<best.sc)best={q,p,sc};}}
+        const essai=(im)=>{const m=ns[im];if(!(m>0))return;for(let a=0;a<ns.length;a++)for(let b=0;b<ns.length;b++){if(a===b||a===im||b===im||!ns[a]||!ns[b])continue;const q=ns[a],p=ns[b];
+          if(Math.abs(q*p-m)<=Math.max(0.02,m*0.001)){const t={qa:q,pa:p,qb,pb,des:o.des};arcConvMetre(t,rows[idx]);
+            const sc=(qb?Math.abs(t.qa-qb)/qb:Math.abs(q))+(pb?Math.abs(t.pa-pb)/pb:0)+(a<b?0:0.001);if(!best||sc<best.sc){best={q,p,sc};ma=m;}}}};
+        essai(ns.length-1);
+        // HUOT : colonnes Qté / Exp / Etat après le montant (« 61,00 3660,00 60 60 0 ») : le montant n'est pas le dernier nombre
+        if(!best||best.sc>0.3)for(let im=ns.length-2;im>=2;im--)essai(im);
         o.ma=ma;
         if(best){o.qa=best.q;o.pa=best.p;}
         else{const q=ns.slice(0,-1).find(n=>qb&&Math.abs(n-qb)<0.001);if(q){o.qa=q;o.pa=Math.round(ma/q*10000)/10000;}}
