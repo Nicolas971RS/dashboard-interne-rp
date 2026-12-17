@@ -706,7 +706,20 @@ function ajouterPanier(a,e){
   const l={ref:a.code,des:a.lib,qte:q,stock:a.stock,dispo:e.dispo,frs:a.frs,tva:tvaArt(a),puHT:pu>0?pu:null,pv4:a.pv&&a.pv[4]?a.pv[4].ht:null};
   const i=PAN.lignes.findIndex(x=>normRef(x.ref)===normRef(a.code));
   if(i>=0)PAN.lignes[i]=l;else PAN.lignes.push(l);
-  panSave();fermerFiche();toast(`✓ ${a.code} × ${fmtQ(q)} dans ta demande`,'ok');
+  panSave();fermerFiche();
+  if(S.vue==='panier'){PAN_RECH='';renderPanier();const r=$('pAdd');if(r)r.scrollIntoView({block:'center'});toast(`✓ ${a.code} × ${fmtQ(q)} ajouté — cherche un autre article ou envoie la demande`,'ok');}
+  else toast(`✓ ${a.code} × ${fmtQ(q)} dans ta demande (${PAN.lignes.length} article${PAN.lignes.length>1?'s':''}) — tu peux en ajouter d'autres`,'ok');
+}
+// Recherche d'article depuis l'onglet Demande : touche un résultat → fiche (quantité, prix) → retour à la demande
+let PAN_RECH='',_addH=null;
+function resultatsAjout(){
+  const box=$('pAddRes');if(!box)return;const q=PAN_RECH.trim();
+  if(!q){box.innerHTML='';return;}
+  const L=rechercher(S.arts,q,8);
+  box.innerHTML=L.length?`<div class="sugg" style="max-height:none">${L.map(a=>{const e=etatArticle(a);const dans=PAN.lignes.some(l=>normRef(l.ref)===normRef(a.code));const pv=a.pv&&a.pv[4];
+    return `<div data-padd="${esc(a.code)}" style="display:flex;gap:8px;align-items:center"><div style="flex:1;min-width:0"><b class="mono">${esc(a.code)}</b>${dans?' <span class="pill p-in">déjà dans la demande</span>':''}<div class="muted" style="font-size:12.5px">${esc(a.lib)}${pv?' · '+fmtE(pv.ht)+' HT':''}</div></div>
+      <div style="text-align:right;font-size:12px;white-space:nowrap"><b style="font-size:16px;color:${clsDispo(e.dispo,a.stock)==='p-ko'?'var(--red)':clsDispo(e.dispo,a.stock)==='p-wa'?'var(--amber)':'var(--green)'}">${fmtQ(e.dispo)}</b><br>dispo</div></div>`;}).join('')}</div>`
+    :`<div class="muted" style="font-size:13px;padding:8px 2px">Aucun article pour « ${esc(q)} ».</div>`;
 }
 function majBadge(){const b=$('bdgPanier');const n=PAN.lignes.length;b.textContent=n;b.classList.toggle('hidden',!n);}
 
@@ -715,7 +728,9 @@ function manqueLigne(l){const a=S.idx.get(normRef(l.ref));const e=a?etatArticle(
 function renderPanier(){
   const box=$('panier');const priv=privilegie();
   if(!PAN.date||PAN.date<premierJour(new Date())||jourFerme(PAN.date))PAN.date=premierJour(new Date());
-  if(!PAN.lignes.length){box.innerHTML=`<div class="empty">🧺 Ta demande est vide.<br>Cherche un article dans <b>Stock</b> puis « Ajouter à ma demande ».</div>`;return;}
+  const ajout=`<div class="card" style="background:var(--blue-light);border-color:#bbdefb"><div style="font-weight:800;color:var(--navy);margin-bottom:6px">＋ Ajouter un article</div>
+    <input id="pAdd" class="in" type="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Référence ou désignation" value="${esc(PAN_RECH)}"><div id="pAddRes"></div></div>`;
+  if(!PAN.lignes.length){box.innerHTML=`<div class="empty" style="padding:18px 10px">🧺 Ta demande est vide.<br>Cherche ci-dessous les articles à ajouter.</div>`+ajout;resultatsAjout();return;}
   const manques=PAN.lignes.filter(l=>manqueLigne(l)>0);
   const tot=totauxDevis(PAN.lignes.filter(l=>puHT(l,tva())),tva());
   box.innerHTML=`<div class="card"><div style="font-weight:800;color:var(--navy);margin-bottom:4px">Articles (${PAN.lignes.length})</div>
@@ -724,6 +739,7 @@ function renderPanier(){
       <input inputmode="decimal" data-pq="${i}" value="${fmtQ(l.qte)}"><button class="del" data-pdel="${i}">✕</button></div>`;}).join('')}
     ${tot.ttc>0?`<div style="margin-top:8px"><div class="tot"><span>Total HT</span><b>${fmtE(tot.ht)}</b></div>${tot.taux.map(x=>`<div class="tot"><span>TVA ${fmtN(x.t,x.t%1?1:0)} %${tot.taux.length>1?' <span class="muted">sur '+fmtE(x.base)+'</span>':''}</span><span>${fmtE(x.tva)}</span></div>`).join('')}<div class="tot big"><span>Total TTC</span><span>${fmtE(tot.ttc)}</span></div></div>`:''}
   </div>
+  ${ajout}
   <div class="card">
     <label class="lb" style="margin-top:0">Client</label>
     <input id="pCli" class="in" autocomplete="off" placeholder="Nom du client" value="${esc(PAN.client)}"><div id="pCliSug"></div>
@@ -1106,6 +1122,7 @@ function brancher(){
   $('nav').addEventListener('click',e=>{const b=e.target.closest('button[data-v]');if(b){if(S.vue==='panier')lirePanierForm();vue(b.dataset.v);}});
   $('panier').addEventListener('click',e=>{
     const del=e.target.closest('[data-pdel]');if(del){lirePanierForm();PAN.lignes.splice(+del.dataset.pdel,1);panSave();renderPanier();return;}
+    const ad=e.target.closest('[data-padd]');if(ad){lirePanierForm();FICHE_COEF=null;ouvrirFiche(ad.dataset.padd);return;}
     const cli=e.target.closest('[data-cli]');if(cli){const c=(S.clients||[]).find(x=>x.ID===+cli.dataset.cli);if(c){PAN.client=c.Title;PAN.idClient=c.ID;$('pCli').value=c.Title;$('pCliSug').innerHTML='';panSave();}return;}
     const a=e.target.closest('[data-act]');if(!a)return;
     const act=a.dataset.act;
@@ -1114,6 +1131,7 @@ function brancher(){
   });
   $('panier').addEventListener('input',e=>{
     if(e.target.dataset.pq!=null){const v=parseFloat(String(e.target.value).replace(',','.'));PAN.lignes[+e.target.dataset.pq].qte=v>0?v:0;panSave();return;}
+    if(e.target.id==='pAdd'){PAN_RECH=e.target.value;clearTimeout(_addH);_addH=setTimeout(resultatsAjout,120);return;}
     if(e.target.id==='pCli'){clearTimeout(_cliH);_cliH=setTimeout(()=>suggClients(e.target.value),150);}
   });
   $('panier').addEventListener('change',e=>{
