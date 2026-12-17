@@ -180,7 +180,7 @@ const C={
 const QS=new URLSearchParams(location.search);
 const DEMO=QS.has('demo');
 const DT_LISTE='Demandes_Terrain';
-const DEF={COEF_REF:1.30,TVA_PC:8.5,DEVIS_VALIDITE_J:8,RAL_MAX_J:180,MDC_JOURS:7};
+const DEF={COEF_REF:1.30,TVA_PC:8.5,DEVIS_VALIDITE_J:8,RAL_MAX_J:180,TERRAIN_MDC_HEURES:48};
 
 // ═══ UTILITAIRES ═══
 const $=id=>document.getElementById(id);
@@ -231,7 +231,8 @@ function q19Grille(g,tvaPc){
   if(hy<0)throw new Error('Colonne « Code article » introuvable : ce n’est pas un export de la Query n°19.');
   const H=(g[hy]||[]).map(norm);const ix=n=>H.indexOf(n);
   const I={frs:ix('fournisseur'),code:ix('codearticle'),lib:ix('libellearticle'),fam:ix('famille'),stock:ix('stock'),res:ix('qtereservee'),cde:ix('qteencde'),
-    gere:ix('gereenstock'),bloc:ix('codeblocage'),gest:ix('codegestion'),prmp:ix('prmp'),purev:ix('purev'),unite:ix('unitevte'),autre:ix('autrereference')};
+    gere:ix('gereenstock'),bloc:ix('codeblocage'),gest:ix('codegestion'),prmp:ix('prmp'),purev:ix('purev'),unite:ix('unitevte'),autre:ix('autrereference'),
+    tva:['tva','codetva','ctva','cdtva','tvavte','codetvavte'].map(ix).find(i=>i>=0)??-1};
   if(I.stock<0)throw new Error('Colonne « Stock » absente de l’export.');
   const PX={ht:{},ttc:{}};
   H.forEach((h,i)=>{const m=/(ht|ttc)(\d)$/.exec(h);if(m&&/(vte|vente|pv)/.test(h))PX[m[1]][m[2]]=i;});
@@ -249,10 +250,10 @@ function q19Grille(g,tvaPc){
     const key=normRef(code);
     const a=arts.get(key);
     if(a){a.stock+=n(r,I.stock)||0;a.cde+=n(r,I.cde)||0;a.double=true;continue;}   // référence en double dans Image : stocks additionnés
-    arts.set(key,{code,lib:s(r,I.lib),fam:s(r,I.fam),frs,stock:n(r,I.stock)||0,res:n(r,I.res)||0,cde:n(r,I.cde)||0,horsStock,
+    arts.set(key,{code,lib:s(r,I.lib),fam:s(r,I.fam),frs,tva:s(r,I.tva),stock:n(r,I.stock)||0,res:n(r,I.res)||0,cde:n(r,I.cde)||0,horsStock,
       prmp:n(r,I.prmp),purev:n(r,I.purev),unite:s(r,I.unite),autre:s(r,I.autre),pv});
   }
-  return {arts:[...arts.values()],cols:{prix:Object.keys(PX.ttc).length?'TTC '+Object.keys(PX.ttc).join(','):'',prixHT:Object.keys(PX.ht).join(','),prmp:I.prmp>=0,purev:I.purev>=0}};
+  return {arts:[...arts.values()],cols:{prix:Object.keys(PX.ttc).length?'TTC '+Object.keys(PX.ttc).join(','):'',prixHT:Object.keys(PX.ht).join(','),prmp:I.prmp>=0,purev:I.purev>=0,tva:I.tva>=0}};
 }
 // Recherche : tous les mots doivent se trouver dans « référence + désignation + autre réf. » ; la référence exacte passe en tête.
 function rechercher(arts,q,max=60){
@@ -282,6 +283,14 @@ function premierJour(d){
   while(x.getDay()===0||x.getDay()===6)x.setDate(x.getDate()+1);
   return `${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}-${String(x.getDate()).padStart(2,'0')}`;
 }
+// Fin d'une mise de côté sans BL (Fabrice, 17/12) : retirée automatiquement 48 h après la date prévue, en jours ouvrés
+// (une date prévue le vendredi tient jusqu'au lundi soir). Annonces.Expire_Le est un jour : l'annonce reste visible ce jour-là.
+function finMiseDeCote(datePrevue,heures){
+  const j=Math.max(1,Math.ceil((heures||48)/24));let n=j-1;const d=new Date(datePrevue+'T12:00:00Z');
+  while(n>0){d.setUTCDate(d.getUTCDate()+1);if(d.getUTCDay()!==0&&d.getUTCDay()!==6)n--;}
+  while(d.getUTCDay()===0||d.getUTCDay()===6)d.setUTCDate(d.getUTCDate()+1);
+  return d.toISOString().slice(0,10);
+}
 function jourFerme(k){const j=new Date(k+'T12:00:00Z').getUTCDay();return j===0||j===6;}
 function prochainNumero(prefixe,titres){let max=0;for(const t of titres){const m=new RegExp('^'+prefixe.replace(/[-]/g,'\\-')+'-(\\d+)$').exec(String(t||'').trim());if(m)max=Math.max(max,+m[1]);}return `${prefixe}-${max+1}`;}
 const prefixeJour=(p,k)=>p+'-'+k.slice(2).replace(/-/g,'');
@@ -289,10 +298,19 @@ const prefixeJour=(p,k)=>p+'-'+k.slice(2).replace(/-/g,'');
 // Revient : PRMP de la Query 19 (= « Rev. H.T. » de la fiche article Image, vérifié par Nickos le 17/12) ;
 // à défaut seulement, estimé depuis le PV 4 HT ÷ coefficient de référence.
 function revient(a,coefRef){if(a&&a.prmp>0)return {v:a.prmp,src:'prmp'};const p=a&&a.pv&&a.pv[4];return p&&p.ht>0?{v:p.ht/coefRef,src:'pv4'}:null;}
+// Taux de TVA d'un article à partir du code TVA de la Query 19. codes : « 1=0;2=8,5;3=0 ». Code inconnu ou absent → taux par défaut.
+function parseCodesTva(txt){const m={};String(txt||'').split(/[;|]/).forEach(x=>{const k=x.split('=');if(k.length===2){const v=parseFloat(k[1].replace(',','.'));if(k[0].trim()&&isFinite(v))m[k[0].trim()]=v;}});return m;}
+function tauxArticle(a,codes,defaut){const c=String(a&&a.tva!=null?a.tva:'').trim().replace(/^0+(?=\d)/,'');return c!==''&&codes[c]!=null?codes[c]:defaut;}
 // Prix d'une ligne en HT (les anciennes demandes du 17/12 avaient un prix TTC)
 function puHT(l,tvaPc){if(+l.puHT>0)return +l.puHT;if(+l.puTTC>0)return Math.round(l.puTTC/(1+(tvaPc??8.5)/100)*100)/100;return null;}
 const arr2=v=>Math.round(v*100)/100;
-function totauxDevis(lignes,tvaPc){let ht=0;for(const l of lignes){const pu=puHT(l,tvaPc)||0;ht+=arr2(pu)*(+l.qte||0);}ht=arr2(ht);const tva=arr2(ht*tvaPc/100);return {ht,tva,ttc:arr2(ht+tva)};}
+// Totaux : TVA calculée par taux (chaque ligne garde le taux de son article, l.tva ; sinon le taux par défaut)
+function totauxDevis(lignes,tvaPc){
+  const parTaux=new Map();let ht=0;
+  for(const l of lignes){const pu=arr2(puHT(l,tvaPc)||0),lh=arr2(pu*(+l.qte||0));ht+=lh;const t=l.tva!=null&&isFinite(+l.tva)?+l.tva:tvaPc;parTaux.set(t,(parTaux.get(t)||0)+lh);}
+  ht=arr2(ht);const taux=[...parTaux.entries()].sort((a,b)=>b[0]-a[0]).map(([t,base])=>({t,base:arr2(base),tva:arr2(base*t/100)}));
+  const tva=arr2(taux.reduce((x,y)=>x+y.tva,0));return {ht,tva,ttc:arr2(ht+tva),taux};
+}
 // TER-PURE-FIN
 
 // ═══ AUTHENTIFICATION (PKCE, jeton gardé sur le téléphone pour ne pas se reconnecter à chaque ouverture) ═══
@@ -416,6 +434,8 @@ const P=k=>{const v=S.par[k];const n=parseFloat(String(v??'').replace(',','.'));
 const PS=(k,d='')=>{const v=S.par[k];return v==null||String(v).trim()===''?d:String(v).trim();};
 const coefRef=()=>{const v=parseFloat(String(S.par.TERRAIN_COEF_REF??'').replace(',','.'));return isFinite(v)&&v>0?v:DEF.COEF_REF;};
 const tva=()=>{const v=parseFloat(String(S.par.TVA_PC??'').replace(',','.'));return isFinite(v)?v:DEF.TVA_PC;};
+const codesTva=()=>parseCodesTva(PS('TVA_CODES','1=0;2=8,5;3=0'));
+const tvaArt=a=>tauxArticle(a,codesTva(),tva());
 // Fabrice et Nicolas voient le revient et peuvent faire un devis express ; liste réglable (clé TERRAIN_PRIVILEGIES = « fabrice;nicolas » ou adresses)
 function privilegie(){
   if(DEMO)return !QS.has('vendeur');
@@ -643,8 +663,8 @@ function ouvrirFiche(code,maj){
   // Prix
   if(S.src==='q19'){
     if(pv4){
-      const T=1+tva()/100;
-      h+=`<div class="sec"><h3>Prix de vente</h3><div class="prix"><div class="kpi"><i>PV 4 HT</i><b>${fmtE(pv4.ht)}</b></div><div class="kpi"><i>Soit TTC (TVA ${fmtN(tva(),1)} %)</i><b>${fmtE(pv4.ht*T)}</b></div></div>`;
+      const tx=tvaArt(a),T=1+tx/100;
+      h+=`<div class="sec"><h3>Prix de vente</h3><div class="prix"><div class="kpi"><i>PV 4 HT</i><b>${fmtE(pv4.ht)}</b></div><div class="kpi"><i>Soit TTC (TVA ${fmtN(tx,tx%1?1:0)} %)</i><b>${fmtE(pv4.ht*T)}</b></div></div>`;
       const autres=[1,2,3,5].filter(k=>a.pv[k]);if(autres.length)h+=`<div class="muted" style="font-size:12.5px;margin-top:6px">${autres.map(k=>`PV${k} ${fmtE(a.pv[k].ht)}`).join(' · ')} (HT)</div>`;
       if(priv&&rev){
         h+=`<div class="sec" style="margin-top:10px"><h3>Calcul sur le revient <span class="pill p-in">visible par toi seul</span></h3>
@@ -665,7 +685,7 @@ function ouvrirFiche(code,maj){
   $('sheetBox').innerHTML=h;$('sheet').classList.remove('hidden');
   if(!maj)$('sheetBox').scrollTop=0;
   const majCalc=()=>{const k=parseFloat(String($('fCoef')?.value||'').replace(',','.'));const el=$('fPrixCalc');if(!el)return;
-    if(!(k>0)){el.innerHTML='<span class="muted" style="font-size:12.5px">choisis un coefficient</span>';return;}const ht=rev*k;el.innerHTML=`<b style="font-size:18px">${fmtE(ht)}</b> HT<br><span class="muted" style="font-size:12px">${fmtE(ht*(1+tva()/100))} TTC · marge ${fmtE(ht-rev)}</span>`;};
+    if(!(k>0)){el.innerHTML='<span class="muted" style="font-size:12.5px">choisis un coefficient</span>';return;}const ht=rev*k;el.innerHTML=`<b style="font-size:18px">${fmtE(ht)}</b> HT<br><span class="muted" style="font-size:12px">${fmtE(ht*(1+tvaArt(a)/100))} TTC · marge ${fmtE(ht-rev)}</span>`;};
   majCalc();
   const alerte=()=>{const q=parseFloat(String($('fQte').value).replace(',','.'))||0;const el=$('fAlerte');
     el.innerHTML=e.dispo!=null&&q>e.dispo?`<div class="warn">Il manque <b>${fmtQ(q-Math.max(0,e.dispo))}</b> : tu pourras demander une commande fournisseur depuis ta demande.</div>`:'';};
@@ -683,7 +703,7 @@ function ajouterPanier(a,e){
   const q=parseFloat(String($('fQte').value).replace(',','.'));
   if(!(q>0)){toast('Indique une quantité.','wa');return;}
   const pu=$('fPu')?parseFloat(String($('fPu').value).replace(/\s/g,'').replace(',','.')):null;
-  const l={ref:a.code,des:a.lib,qte:q,stock:a.stock,dispo:e.dispo,frs:a.frs,puHT:pu>0?pu:null,pv4:a.pv&&a.pv[4]?a.pv[4].ht:null};
+  const l={ref:a.code,des:a.lib,qte:q,stock:a.stock,dispo:e.dispo,frs:a.frs,tva:tvaArt(a),puHT:pu>0?pu:null,pv4:a.pv&&a.pv[4]?a.pv[4].ht:null};
   const i=PAN.lignes.findIndex(x=>normRef(x.ref)===normRef(a.code));
   if(i>=0)PAN.lignes[i]=l;else PAN.lignes.push(l);
   panSave();fermerFiche();toast(`✓ ${a.code} × ${fmtQ(q)} dans ta demande`,'ok');
@@ -702,7 +722,7 @@ function renderPanier(){
     ${PAN.lignes.map((l,i)=>{const m=manqueLigne(l);return `<div class="cl"><div class="c"><b class="mono">${esc(l.ref)}</b><div style="color:var(--text2);font-size:13px">${esc(l.des)}</div>
       <div style="font-size:12px;margin-top:2px">${m>0?`<span class="pill p-ko">manque ${fmtQ(m)}</span>`:`<span class="pill p-ok">dispo</span>`}${puHT(l,tva())?` <span class="muted">${fmtE(puHT(l,tva()))} HT</span>`:''}</div></div>
       <input inputmode="decimal" data-pq="${i}" value="${fmtQ(l.qte)}"><button class="del" data-pdel="${i}">✕</button></div>`;}).join('')}
-    ${tot.ttc>0?`<div style="margin-top:8px"><div class="tot"><span>Total HT</span><b>${fmtE(tot.ht)}</b></div><div class="tot"><span>TVA ${fmtN(tva(),1)} %</span><span>${fmtE(tot.tva)}</span></div><div class="tot big"><span>Total TTC</span><span>${fmtE(tot.ttc)}</span></div></div>`:''}
+    ${tot.ttc>0?`<div style="margin-top:8px"><div class="tot"><span>Total HT</span><b>${fmtE(tot.ht)}</b></div>${tot.taux.map(x=>`<div class="tot"><span>TVA ${fmtN(x.t,x.t%1?1:0)} %${tot.taux.length>1?' <span class="muted">sur '+fmtE(x.base)+'</span>':''}</span><span>${fmtE(x.tva)}</span></div>`).join('')}<div class="tot big"><span>Total TTC</span><span>${fmtE(tot.ttc)}</span></div></div>`:''}
   </div>
   <div class="card">
     <label class="lb" style="margin-top:0">Client</label>
@@ -722,7 +742,7 @@ function renderPanier(){
     ${manques.length?`<button class="btn b-light" data-act="achat">🛒 Demander une commande fournisseur (${manques.length} article${manques.length>1?'s':''} en manque)</button>`:''}
     <button class="btn b-red" data-act="vider">Vider la demande</button>
   </div>
-  <div class="note" style="margin-top:12px">📦 <b>Mettre de côté</b> : bloqué tout de suite pour les vendeurs (« NE PAS VENDRE ») ; un vendeur l'envoie au magasin, qui met le matériel de côté ; le vendeur fait le BL quand c'est prêt.<br>🛠️ <b>Faire préparer</b> : un vendeur l'envoie au magasin, qui prépare pour la date.<br>Les 4 vendeurs reçoivent la demande par mail.</div>`;
+  <div class="note" style="margin-top:12px">📦 <b>Mettre de côté</b> : bloqué tout de suite pour les vendeurs (« NE PAS VENDRE »), jusqu'à 48 h après la date prévue s'il n'y a pas de BL ; un vendeur l'envoie au magasin, qui met le matériel de côté ; le vendeur fait le BL quand c'est prêt.<br>🛠️ <b>Faire préparer</b> : un vendeur l'envoie au magasin, qui prépare pour la date.<br>Les 4 vendeurs reçoivent la demande par mail.</div>`;
 }
 let _cliH=null;
 async function suggClients(q){
@@ -746,7 +766,7 @@ function controlesDemande(type){
   if(err.length){toast('Manque : '+err.join(', '),'wa');return false;}
   return true;
 }
-const lignesJSON=()=>JSON.stringify(PAN.lignes.map(l=>({ref:l.ref,des:_t(l.des,120),qte:+l.qte,stock:l.stock,dispo:(()=>{const a=S.idx.get(normRef(l.ref));return a?etatArticle(a).dispo:l.dispo;})(),frs:l.frs||'',puHT:puHT(l,tva())})));
+const lignesJSON=()=>JSON.stringify(PAN.lignes.map(l=>({ref:l.ref,des:_t(l.des,120),qte:+l.qte,stock:l.stock,dispo:(()=>{const a=S.idx.get(normRef(l.ref));return a?etatArticle(a).dispo:l.dispo;})(),frs:l.frs||'',tva:l.tva??(()=>{const a=S.idx.get(normRef(l.ref));return a?tvaArt(a):null;})(),puHT:puHT(l,tva())})));
 // Mail aux vendeurs (envoyé par le flux DT_Notifications : Notif = « À envoyer »)
 function mailVendeurs(num,type){
   const td='style="border:1px solid #d1d5db;padding:4px 8px"';
@@ -778,18 +798,18 @@ async function actionCote(){
   try{
     const d=await creerDemande('Mise de côté');
     // Protection immédiate : une annonce « Mise de côté » par article, visible des vendeurs seulement (le magasin la voit à la transmission)
-    const exp=new Date(PAN.date+'T12:00:00Z');exp.setUTCDate(exp.getUTCDate()+P('MDC_JOURS'));
+    const finCote=finMiseDeCote(PAN.date,P('TERRAIN_MDC_HEURES'));
     const ids=[];
     for(const l of PAN.lignes){
       const corps={Title:_t(`Mise de côté ${l.ref} × ${fmtQ(+l.qte)} — ${PAN.client}`),Message:_t(`NE PAS VENDRE : ${l.ref} ${l.des} × ${fmtQ(+l.qte)} réservé pour ${PAN.client} (demande ${d.Title} de ${moi()}, pour le ${fmtD(PAN.date)}).`,2000),
         Auteur:_t(userName()),Source:'Terrain',Type_Annonce:'Mise de côté',Article:_t(l.ref),Designation:_t(l.des),Qte:+l.qte,Client_Reserve:_t(PAN.client),Demande_Par:_t(moi()),
-        Expire_Le:exp.toISOString().slice(0,10)+'T12:00:00Z',Destinataires:'Vendeurs'};
+        Expire_Le:finCote+'T12:00:00Z',Destinataires:'Vendeurs'};
       if(DEMO){ids.push(Date.now()+ids.length);S.ann.push({...corps,ID:ids[ids.length-1]});continue;}
       const a=await spPost(C.bc,'Annonces',corps);ids.push(a.ID);S.ann.push({...corps,ID:a.ID});
     }
     if(!DEMO)await spPatch(C.bc,DT_LISTE,d.ID,{Annonce_IDs:ids.join(';')});
     d.Annonce_IDs=ids.join(';');
-    finDemande(`✓ ${d.Title} : mis de côté pour ${PAN.client}. Les vendeurs sont prévenus.`);
+    finDemande(`✓ ${d.Title} : mis de côté pour ${PAN.client} jusqu'au ${fmtD(finCote)} (sans BL, libéré automatiquement ensuite). Les vendeurs sont prévenus.`);
   }catch(e){erreur(e);}finally{busy();}
 }
 async function actionPrep(){
@@ -828,21 +848,22 @@ async function pdfDevis(num,lignes,client,chantier,auteur){
   const val=new Date(auj+'T12:00:00Z');val.setUTCDate(val.getUTCDate()+P('DEVIS_VALIDITE_J'));
   txt(`Validité : ${P('DEVIS_VALIDITE_J')} jours (jusqu'au ${fmtD(val.toISOString().slice(0,10))})`,W/2+10,y+(chantier?12:0),{size:9.5,c:GRIS});
   y-=16;
-  const X={ref:M,des:M+80,q:W-M-200,pu:W-M-130,tot:W-M};
+  const multi=new Set(lignes.map(l=>l.tva!=null?+l.tva:tva())).size>1;
+  const X={ref:M,des:M+80,q:W-M-(multi?235:200),tv:W-M-185,pu:W-M-130,tot:W-M};
   const enteteTab=()=>{page.drawRectangle({x:M,y:y-5,width:W-2*M,height:18,color:NAVY});
-    const o={b:true,size:8.5,c:rgb(1,1,1)};txt('Référence',X.ref+4,y,o);txt('Désignation',X.des,y,o);droite('Qté',X.q+30,y,o);droite('PU HT',X.pu+60,y,o);droite('Total HT',X.tot-4,y,o);y-=20;};
+    const o={b:true,size:8.5,c:rgb(1,1,1)};txt('Référence',X.ref+4,y,o);txt('Désignation',X.des,y,o);droite('Qté',X.q+30,y,o);if(multi)droite('TVA',X.tv+30,y,o);droite('PU HT',X.pu+60,y,o);droite('Total HT',X.tot-4,y,o);y-=20;};
   enteteTab();
   const t=tva();let totHT=0;
   for(const l of lignes){
     const pu=arr2(puHT(l,t)||0),th=arr2(pu*(+l.qte||0));totHT+=th;
     const L=couper(l.des,X.q-X.des-10,{});
     if(y-L.length*11<110){page=doc.addPage([W,Hh]);y=Hh-M;enteteTab();}
-    txt(l.ref,X.ref+4,y,{b:true});L.forEach((s,i)=>txt(s,X.des,y-i*11));droite(fmtQ(+l.qte),X.q+30,y);droite(fmtN(pu,2),X.pu+60,y);droite(fmtN(th,2),X.tot-4,y);
+    txt(l.ref,X.ref+4,y,{b:true});L.forEach((s,i)=>txt(s,X.des,y-i*11));droite(fmtQ(+l.qte),X.q+30,y);if(multi)droite(fmtN(l.tva!=null?+l.tva:t,(l.tva!=null?+l.tva:t)%1?1:0)+' %',X.tv+30,y);droite(fmtN(pu,2),X.pu+60,y);droite(fmtN(th,2),X.tot-4,y);
     y-=Math.max(1,L.length)*11+5;page.drawLine({start:{x:M,y:y+3},end:{x:W-M,y:y+3},thickness:.5,color:LIGNE});
   }
-  totHT=arr2(totHT);const tv=arr2(totHT*t/100);
+  const TT=totauxDevis(lignes,t);
   y-=8;const xl=W-M-200;
-  [['Total HT',fmtN(totHT,2)+' €',false],[`TVA ${fmtN(t,1)} %`,fmtN(tv,2)+' €',false],['Total TTC',fmtN(totHT+tv,2)+' €',true]].forEach(([a,b,g])=>{
+  [['Total HT',fmtN(TT.ht,2)+' €',false],...TT.taux.map(x=>[`TVA ${fmtN(x.t,x.t%1?1:0)} %${TT.taux.length>1?' sur '+fmtN(x.base,2):''}`,fmtN(x.tva,2)+' €',false]),['Total TTC',fmtN(TT.ttc,2)+' €',true]].forEach(([a,b,g])=>{
     if(g)page.drawRectangle({x:xl-6,y:y-5,width:206,height:18,color:rgb(.94,.96,.99)});txt(a,xl,y,{b:g,size:g?11:10});droite(b,W-M-4,y,{b:g,size:g?11:10});y-=18;});
   y-=10;
   ['Devis provisoire établi sur le terrain, sous réserve de disponibilité du matériel au moment de la commande.',
@@ -948,7 +969,7 @@ function detailDemande(id){
       ${ls.map(l=>{const a=S.idx.get(normRef(l.ref));const e=a?etatArticle(a):null;
         return `<div class="ln" ${a?`data-fref="${esc(l.ref)}" style="cursor:pointer"`:''}><span><b class="mono">${esc(l.ref)}</b> × <b>${fmtQ(+l.qte)}</b><br><span class="muted" style="font-size:12.5px">${esc(l.des||'')}</span>
           <br><span style="font-size:12px">${puHT(l,tva())?`<b>${fmtE(puHT(l,tva()))} HT</b> · `:''}dispo à la demande ${fmtQ(l.dispo)}${e?` · <b>aujourd'hui ${fmtQ(e.dispo)}</b>`:''}</span></span>${a?'<span class="muted">›</span>':''}</div>`;}).join('')||'<div class="muted">Aucun article.</div>'}
-      ${tot.ttc>0?`<div style="margin-top:8px"><div class="tot"><span>Total HT</span><b>${fmtE(tot.ht)}</b></div><div class="tot"><span>TVA ${fmtN(tva(),1)} %</span><span>${fmtE(tot.tva)}</span></div><div class="tot big"><span>Total TTC</span><span>${fmtE(tot.ttc)}</span></div></div>`:''}
+      ${tot.ttc>0?`<div style="margin-top:8px"><div class="tot"><span>Total HT</span><b>${fmtE(tot.ht)}</b></div>${tot.taux.map(x=>`<div class="tot"><span>TVA ${fmtN(x.t,x.t%1?1:0)} %${tot.taux.length>1?' <span class="muted">sur '+fmtE(x.base)+'</span>':''}</span><span>${fmtE(x.tva)}</span></div>`).join('')}<div class="tot big"><span>Total TTC</span><span>${fmtE(tot.ttc)}</span></div></div>`:''}
     </div>
     <div class="sec"><h3>Suivi</h3>
       <div class="ln"><span>Créée</span><span>${esc(dk(d.Created))} · ${esc(d.Demandeur||'')}</span></div>
@@ -971,7 +992,7 @@ function detailDemande(id){
     if(ev.target.id==='dmAnnul'){fermerFiche();annulerDemande(id);return;}
     if(ev.target.id==='dmCopie'){
       for(const l of ls){const a=S.idx.get(normRef(l.ref));const i=PAN.lignes.findIndex(x=>normRef(x.ref)===normRef(l.ref));
-        const nl={ref:l.ref,des:l.des||(a&&a.lib)||'',qte:+l.qte,stock:a?a.stock:l.stock,dispo:a?etatArticle(a).dispo:l.dispo,frs:l.frs||(a&&a.frs)||'',puHT:puHT(l,tva()),pv4:a&&a.pv&&a.pv[4]?a.pv[4].ht:null};
+        const nl={ref:l.ref,des:l.des||(a&&a.lib)||'',qte:+l.qte,stock:a?a.stock:l.stock,dispo:a?etatArticle(a).dispo:l.dispo,frs:l.frs||(a&&a.frs)||'',tva:l.tva??(a?tvaArt(a):null),puHT:puHT(l,tva()),pv4:a&&a.pv&&a.pv[4]?a.pv[4].ht:null};
         if(i>=0)PAN.lignes[i]=nl;else PAN.lignes.push(nl);}
       if(!PAN.client)PAN.client=d.Client||'';panSave();fermerFiche();vue('panier');toast('Articles repris dans ta demande.','ok');return;}
     if(ev.target.id==='dmPdf'){
@@ -1006,7 +1027,7 @@ function vue(v){
 function menu(){
   const priv=privilegie();
   $('sheetBox').innerHTML=`<div class="hd"><div><h2>${esc(userName())}</h2><div class="sub">${esc(userEmail())}</div></div><button class="x" onclick="fermerFiche()">✕</button></div>
-    <div class="note">Source du stock : ${S.src==='q19'?'export Image <b>'+esc(S.srcNom)+'</b>':'catalogue du Dashboard'}${S.cols?`<br>Colonnes de prix trouvées : ${esc(S.cols.prix||'aucune')}${S.cols.prmp?' · PRMP':''}`:''}<br>Coefficient de référence PV4 : × ${fmtN(coefRef(),2)} · TVA ${fmtN(tva(),1)} %</div>
+    <div class="note">Source du stock : ${S.src==='q19'?'export Image <b>'+esc(S.srcNom)+'</b>':'catalogue du Dashboard'}${S.cols?`<br>Colonnes de prix trouvées : ${esc(S.cols.prix||'aucune')}${S.cols.prmp?' · PRMP':''}${S.cols.tva?' · code TVA':' · <b>code TVA non trouvé</b> (8,5 % partout)'}`:''}<br>Coefficient de référence PV4 : × ${fmtN(coefRef(),2)} · TVA ${fmtN(tva(),1)} %</div>
     <div class="btns">${priv?`<button class="btn b-light" onclick="fermerFiche();vue('demandes');renderDemandes(true)">📋 Voir toutes les demandes</button>`:''}
     <button class="btn b-light" onclick="rafraichir(true);fermerFiche()">⟳ Recharger le stock</button>
     <button class="btn b-light" onclick="installer()">📲 Ajouter à l’écran d’accueil</button>

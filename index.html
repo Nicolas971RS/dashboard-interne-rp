@@ -18804,7 +18804,9 @@ async function dtRapprocher(){
         // Mise de côté : le BL est noté sur les annonces → libération automatique quand le client a été livré
         for(const aid of String(d.Annonce_IDs||'').split(';').map(Number).filter(Boolean)){
           const a=(DATA.annonces||[]).find(x=>x.ID===aid);if(a&&f(a,'BL_Lie')===num)continue;
-          try{await spPatch('sites/BondeCommande','Annonces',aid,{BL_Lie:num});if(a)a.BL_Lie=num;}catch(e){console.warn('[Demandes terrain] BL_Lie',aid,e.message);}
+          // Avec un BL, la mise de côté ne tombe plus au bout de 48 h : elle se libère à la livraison (garde-fou 30 jours)
+          const fin=_annDans(30)+'T12:00:00Z';
+          try{await spPatch('sites/BondeCommande','Annonces',aid,{BL_Lie:num,Expire_Le:fin});if(a){a.BL_Lie=num;a.Expire_Le=fin;}}catch(e){console.warn('[Demandes terrain] BL_Lie',aid,e.message);}
         }
       }
       else if(d.Statut==='Transmise'&&/termin|ecart|contr/.test(st))maj={Statut:'Prête',...dtNotifDemandeur(d,`✅ Préparation ${d.Title} prête — ${d.Client||''}`,
@@ -18816,6 +18818,20 @@ async function dtRapprocher(){
     }
     if(maj){try{await spPatch('sites/BondeCommande',DT_L,d.ID,maj);Object.assign(d,maj);}catch(e){console.warn('[Demandes terrain]',d.Title,e.message);}}
   }
+}
+// Mise de côté sans BL dont le délai (48 h après la date prévue) est passé : les annonces sont tombées d'elles-mêmes
+function dtCoteExpiree(d){
+  if(d.Type_Demande!=='Mise de côté')return false;
+  const ids=String(d.Annonce_IDs||'').split(';').map(Number).filter(Boolean);
+  const A=ids.map(id=>(DATA.annonces||[]).find(a=>a.ID===id)).filter(Boolean);
+  return !!ids.length&&A.length===ids.length&&A.every(a=>annExpiree(a)&&!f(a,'BL_Lie'));
+}
+async function dtProlonger(id){
+  const d=(DATA.dt||[]).find(x=>x.ID===id);if(!d)return;
+  const fin=_annDans(2)+'T12:00:00Z';
+  try{for(const aid of String(d.Annonce_IDs||'').split(';').map(Number).filter(Boolean)){await spPatch('sites/BondeCommande','Annonces',aid,{Expire_Le:fin});const a=(DATA.annonces||[]).find(x=>x.ID===aid);if(a)a.Expire_Le=fin;}
+    renderTerrain();renderAnnonces();toast(`↻ Mise de côté ${d.Title} prolongée de 48 h`);}
+  catch(e){toast('🔴 '+e.message,'ko');}
 }
 function dtEtatSession(d){
   const s=(DATA.sessionsScan||[]).find(x=>x.ID===+d.ID_Session);if(!s)return '';
@@ -18856,7 +18872,9 @@ function dtCarte(d){
     :st==='Prête'?`<b>✅ Prête au magasin</b> — fais le BL dans Image, puis « 🧾 Saisir le n° de BL »`:dtEsc(st);
   const B=(lbl,fn,cls='navy')=>`<button class="btn ${cls}" style="height:28px;font-size:12px;white-space:nowrap" onclick="${fn}">${lbl}</button>`;
   let bt='';
-  if(st==='Nouvelle')bt=B('✋ Je prends',`dtPrendre(${d.ID})`)+B('✕ Refuser',`dtRefuser(${d.ID})`,'');
+  const expi=dtCoteExpiree(d)&&['Nouvelle','Prise en charge','Transmise','Prête'].includes(st);
+  if(expi)bt=B('↻ Prolonger 48 h',`dtProlonger(${d.ID})`)+B('✓ Clôturer',`dtCloturer(${d.ID})`,'');
+  else if(st==='Nouvelle')bt=B('✋ Je prends',`dtPrendre(${d.ID})`)+B('✕ Refuser',`dtRefuser(${d.ID})`,'');
   else if(st==='Prise en charge')bt=(ty==='Devis express'?B('✅ Ressaisi dans Image',`dtDevisImage(${d.ID})`)+B('📄 PDF',`dtPdf(${d.ID})`,''):B('📲 Transmettre au magasin',`dtTransmettre(${d.ID})`))+B('✕ Refuser',`dtRefuser(${d.ID})`,'');
   else if(st==='Prête'||(st==='Transmise'&&d.ID_Session))bt=(d.ID_Session&&(DATA.sessionsScan||[]).some(s=>s.ID===+d.ID_Session)?B('🧾 Saisir le n° de BL',`openPrendreEnChargePrepLibre(${+d.ID_Session})`):'')+B('✓ Clôturer',`dtCloturer(${d.ID})`,'');
   else if(st==='Transmise')bt=B('🛠️ Faire préparer au magasin',`dtPreparerCote(${d.ID})`)+B('✓ Clôturer',`dtCloturer(${d.ID})`,'');
@@ -18868,6 +18886,7 @@ function dtCarte(d){
       <div style="margin-top:3px">${lig}</div>
       ${d.Commentaire?`<div style="font-style:italic;margin-top:2px">${dtEsc(d.Commentaire)}</div>`:''}
       <div style="margin-top:3px;font-size:12px">${etat}</div>
+      ${expi?`<div style="margin-top:4px;font-size:12px;font-weight:700;color:#b91c1c">⏰ Délai de 48 h dépassé sans BL : l'article n'est plus réservé. Prolonge, ou clôture${d.ID_Session?' (et « Sans suite » sur la préparation dans Livraison Magasin pour remettre le matériel en rayon)':''}.</div>`:''}
     </div><div style="display:flex;flex-direction:column;gap:5px">${bt}</div></div>`;
 }
 // Relit la demande dans SharePoint avant d'écrire (deux vendeurs peuvent cliquer en même temps)
