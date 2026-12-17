@@ -109,7 +109,9 @@ label.lb{display:block;font-size:12.5px;font-weight:700;color:var(--text2);margi
 .dm .h b{font-size:15px}
 .dm .m{font-size:13px;color:var(--text2);margin-top:4px;line-height:1.45}
 #toast{position:fixed;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:80;background:var(--navy);color:#fff;border-radius:12px;padding:12px 14px;font-size:14.5px;line-height:1.4;box-shadow:0 8px 32px rgba(10,31,61,.3);transition:opacity .25s;opacity:0;pointer-events:none}
-#toast.show{opacity:1;pointer-events:auto;cursor:pointer}#toast.ok{background:var(--green)}#toast.ko{background:var(--red)}#toast.wa{background:var(--amber)}
+#toast.show{opacity:1;pointer-events:auto;cursor:pointer}
+/* Fiche ouverte : le message passe en haut pour ne pas cacher les boutons du bas */
+#sheet:not(.hidden) ~ #toast{bottom:auto;top:calc(12px + env(safe-area-inset-top))}#toast.ok{background:var(--green)}#toast.ko{background:var(--red)}#toast.wa{background:var(--amber)}
 #busy{position:fixed;inset:0;z-index:90;background:rgba(255,255,255,.7);display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--navy);font-size:16px;text-align:center;padding:20px}
 </style>
 </head>
@@ -687,7 +689,7 @@ function ouvrirFiche(code,maj){
   if(S.src==='q19'){
     if(pv4){
       const tx=tvaArt(a),T=1+tx/100;
-      h+=`<div class="sec"><h3>Prix de vente</h3><div class="prix"><div class="kpi"><i>PV 4 HT</i><b>${fmtE(pv4.ht)}</b></div><div class="kpi"><i>Soit TTC (TVA ${fmtN(tx,tx%1?1:0)} %)</i><b>${fmtE(pv4.ht*T)}</b></div></div>`;
+      h+=`<div class="sec" id="fPrixSec"><h3>Prix de vente</h3><div class="prix"><div class="kpi"><i>PV 4 HT</i><b>${fmtE(pv4.ht)}</b></div><div class="kpi"><i>Soit TTC (TVA ${fmtN(tx,tx%1?1:0)} %)</i><b>${fmtE(pv4.ht*T)}</b></div></div>`;
       const autres=[1,2,3,5].filter(k=>a.pv[k]);if(autres.length)h+=`<div class="muted" style="font-size:12.5px;margin-top:6px">${autres.map(k=>`PV${k} ${fmtE(a.pv[k].ht)}`).join(' · ')} (HT)</div>`;
       if(priv&&rev){
         h+=`<div class="sec" style="margin-top:10px"><h3>Calcul sur le revient <span class="pill p-in">visible par toi seul</span></h3>
@@ -706,7 +708,9 @@ function ouvrirFiche(code,maj){
     <div id="fAlerte"></div>
     <div class="btns"><button class="btn b-blue" id="fAjout">🧺 ${enPanier?'Mettre à jour dans ma demande':'Ajouter à ma demande'}</button>${enPanier?'<button class="btn b-red" id="fRetirer">Retirer de ma demande</button>':''}</div></div>`;
   $('sheetBox').innerHTML=h;$('sheet').classList.remove('hidden');
-  if(!maj)$('sheetBox').scrollTop=0;
+  // Ouverte depuis la demande (embase, « modifier ») : on arrive directement sur le prix / coefficient
+  if(FICHE_PRIX){FICHE_PRIX=false;const sec=$('fPrixSec')||$('fQte');requestAnimationFrame(()=>{const b=$('sheetBox');b.scrollTop=sec.getBoundingClientRect().top-b.getBoundingClientRect().top+b.scrollTop-8;});}
+  else if(!maj)$('sheetBox').scrollTop=0;
   const majCalc=()=>{const k=parseFloat(String($('fCoef')?.value||'').replace(',','.'));const el=$('fPrixCalc');if(!el)return;
     if(!(k>0)){el.innerHTML='<span class="muted" style="font-size:12.5px">choisis un coefficient</span>';return;}const ht=rev*k;el.innerHTML=`<b style="font-size:18px">${fmtE(ht)}</b> HT<br><span class="muted" style="font-size:12px">${fmtE(ht*(1+tvaArt(a)/100))} TTC · marge ${fmtE(ht-rev)}</span>`;};
   majCalc();
@@ -721,7 +725,7 @@ function ouvrirFiche(code,maj){
   };
   $('sheetBox').oninput=ev=>{if(ev.target.id==='fCoef'){FICHE_COEF=parseFloat(String(ev.target.value).replace(',','.'))||FICHE_COEF;majCalc();if($('fPu')&&rev&&FICHE_COEF>0)$('fPu').value=fmtN(rev*FICHE_COEF,2);}if(ev.target.id==='fQte')alerte();};
 }
-let FICHE_COEF=null,FICHE_QTE=null;
+let FICHE_COEF=null,FICHE_QTE=null,FICHE_PRIX=false;
 function fermerFiche(){$('sheet').classList.add('hidden');FICHE=null;}
 function ajouterPanier(a,e){
   const q=parseFloat(String($('fQte').value).replace(',','.'));
@@ -1164,9 +1168,9 @@ function brancher(){
   $('panier').addEventListener('click',e=>{
     const del=e.target.closest('[data-pdel]');if(del){lirePanierForm();PAN.lignes.splice(+del.dataset.pdel,1);panSave();renderPanier();return;}
     // Embase : on ouvre sa fiche avec la bonne quantité, pour choisir le prix (PV 4 ou revient × coef.)
-    const dep=e.target.closest('[data-pdep]');if(dep){lirePanierForm();const ex=PAN.lignes.find(l=>normRef(l.ref)===normRef(dep.dataset.pdep));FICHE_COEF=null;FICHE_QTE=(ex?+ex.qte||0:0)+(+dep.dataset.pdepq);ouvrirFiche(dep.dataset.pdep);return;}
+    const dep=e.target.closest('[data-pdep]');if(dep){lirePanierForm();const ex=PAN.lignes.find(l=>normRef(l.ref)===normRef(dep.dataset.pdep));FICHE_COEF=null;FICHE_PRIX=true;FICHE_QTE=(ex?+ex.qte||0:0)+(+dep.dataset.pdepq);ouvrirFiche(dep.dataset.pdep);return;}
     // Modifier un article déjà dans la demande : sa fiche s'ouvre avec la quantité et le prix choisis
-    const ed=e.target.closest('[data-pedit]');if(ed){lirePanierForm();FICHE_COEF=null;ouvrirFiche(ed.dataset.pedit);return;}
+    const ed=e.target.closest('[data-pedit]');if(ed){lirePanierForm();FICHE_COEF=null;FICHE_PRIX=true;ouvrirFiche(ed.dataset.pedit);return;}
     const ad=e.target.closest('[data-padd]');if(ad){lirePanierForm();FICHE_COEF=null;ouvrirFiche(ad.dataset.padd);return;}
     const cli=e.target.closest('[data-cli]');if(cli){const c=(S.clients||[]).find(x=>x.ID===+cli.dataset.cli);if(c){PAN.client=c.Title;PAN.idClient=c.ID;$('pCli').value=c.Title;$('pCliSug').innerHTML='';panSave();}return;}
     const a=e.target.closest('[data-act]');if(!a)return;
