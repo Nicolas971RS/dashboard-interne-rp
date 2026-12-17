@@ -797,20 +797,64 @@ async function actionCote(){
   busy('Envoi de la mise de côté…');
   try{
     const d=await creerDemande('Mise de côté');
-    // Protection immédiate : une annonce « Mise de côté » par article, visible des vendeurs seulement (le magasin la voit à la transmission)
-    const finCote=finMiseDeCote(PAN.date,P('TERRAIN_MDC_HEURES'));
-    const ids=[];
-    for(const l of PAN.lignes){
-      const corps={Title:_t(`Mise de côté ${l.ref} × ${fmtQ(+l.qte)} — ${PAN.client}`),Message:_t(`NE PAS VENDRE : ${l.ref} ${l.des} × ${fmtQ(+l.qte)} réservé pour ${PAN.client} (demande ${d.Title} de ${moi()}, pour le ${fmtD(PAN.date)}).`,2000),
-        Auteur:_t(userName()),Source:'Terrain',Type_Annonce:'Mise de côté',Article:_t(l.ref),Designation:_t(l.des),Qte:+l.qte,Client_Reserve:_t(PAN.client),Demande_Par:_t(moi()),
-        Expire_Le:finCote+'T12:00:00Z',Destinataires:'Vendeurs'};
-      if(DEMO){ids.push(Date.now()+ids.length);S.ann.push({...corps,ID:ids[ids.length-1]});continue;}
-      const a=await spPost(C.bc,'Annonces',corps);ids.push(a.ID);S.ann.push({...corps,ID:a.ID});
-    }
-    if(!DEMO)await spPatch(C.bc,DT_LISTE,d.ID,{Annonce_IDs:ids.join(';')});
-    d.Annonce_IDs=ids.join(';');
+    const {finCote}=await creerAnnoncesCote(d,PAN.lignes,PAN.client,PAN.date);
     finDemande(`✓ ${d.Title} : mis de côté pour ${PAN.client} jusqu'au ${fmtD(finCote)} (sans BL, libéré automatiquement ensuite). Les vendeurs sont prévenus.`);
   }catch(e){erreur(e);}finally{busy();}
+}
+// Protection immédiate : une annonce « Mise de côté » par article, visible des vendeurs seulement (le magasin la voit à la transmission)
+async function creerAnnoncesCote(d,lignes,client,date){
+  const finCote=finMiseDeCote(date,P('TERRAIN_MDC_HEURES'));
+  const ids=[];
+  for(const l of lignes){
+    const corps={Title:_t(`Mise de côté ${l.ref} × ${fmtQ(+l.qte)} — ${client}`),Message:_t(`NE PAS VENDRE : ${l.ref} ${l.des||''} × ${fmtQ(+l.qte)} réservé pour ${client} (demande ${d.Title} de ${moi()}, pour le ${fmtD(date)}).`,2000),
+      Auteur:_t(userName()),Source:'Terrain',Type_Annonce:'Mise de côté',Article:_t(l.ref),Designation:_t(l.des||''),Qte:+l.qte,Client_Reserve:_t(client),Demande_Par:_t(moi()),
+      Expire_Le:finCote+'T12:00:00Z',Destinataires:'Vendeurs'};
+    if(DEMO){ids.push(Date.now()+ids.length);S.ann.push({...corps,ID:ids[ids.length-1]});continue;}
+    const a=await spPost(C.bc,'Annonces',corps);ids.push(a.ID);S.ann.push({...corps,ID:a.ID});
+  }
+  if(!DEMO)await spPatch(C.bc,DT_LISTE,d.ID,{Annonce_IDs:ids.join(';')});
+  d.Annonce_IDs=ids.join(';');
+  return {ids,finCote};
+}
+// Devis express accepté par le client : la même demande devient une mise de côté ou une préparation (pas de nouvelle demande)
+function accepterDevis(id){
+  const d=S.dt.find(x=>x.ID===id);if(!d)return;
+  const ls=dtLignes(d);const d0=premierJour(new Date());
+  const manques=ls.filter(l=>{const a=S.idx.get(normRef(l.ref));const e=a?etatArticle(a):null;return e&&e.dispo!=null&&+l.qte>Math.max(0,e.dispo);});
+  $('sheetBox').innerHTML=`<div class="hd"><div><h2>✅ Devis ${esc(d.Title)} accepté</h2><div class="sub">${esc(d.Client||'')} — la demande devient une mise de côté ou une préparation, avec les mêmes articles et les mêmes prix.</div></div><button class="x" onclick="fermerFiche()">✕</button></div>
+    <div class="sec"><h3>Articles</h3>${ls.map(l=>{const a=S.idx.get(normRef(l.ref));const e=a?etatArticle(a):null;const m=e&&e.dispo!=null&&+l.qte>Math.max(0,e.dispo);
+      return `<div class="ln"><span><b class="mono">${esc(l.ref)}</b> × ${fmtQ(+l.qte)} <span class="muted">${esc(l.des||'')}</span></span>${m?`<span class="pill p-ko">manque ${fmtQ(+l.qte-Math.max(0,e.dispo))}</span>`:'<span class="pill p-ok">dispo</span>'}</div>`;}).join('')}</div>
+    <div class="row" style="gap:10px">
+      <div style="flex:1"><label class="lb">Pour le</label><input id="acDate" type="date" class="in" min="${d0}" value="${d0}"></div>
+      <div style="flex:1.2"><label class="lb">Mode</label><select id="acMode" class="in">${['Enlèvement au magasin','Livraison','Livraison sur site'].map(m=>`<option>${m}</option>`).join('')}</select></div>
+    </div>
+    <label class="lb">N° de BC / bon pour accord du client (facultatif)</label><input id="acBC" class="in" placeholder="Ex. BC 2026-145, ou « accord WhatsApp »">
+    <label class="lb">Commentaire</label><input id="acCom" class="in" placeholder="Ex. passe vendredi matin">
+    <div class="btns"><button class="btn b-navy" data-ac="Mise de côté">📦 Mettre de côté</button><button class="btn b-teal" data-ac="Préparation">🛠️ Faire préparer</button></div>
+    ${manques.length?`<div class="warn">${manques.length} article(s) pas entièrement disponibles : après validation, « Reprendre ces articles dans une nouvelle demande » permet de demander la commande fournisseur.</div>`:''}`;
+  $('sheet').classList.remove('hidden');$('sheetBox').scrollTop=0;$('sheetBox').oninput=null;
+  $('sheetBox').onclick=async ev=>{
+    const b=ev.target.closest('[data-ac]');if(!b)return;
+    const type=b.dataset.ac,date=$('acDate').value,mode=$('acMode').value,bc=$('acBC').value.trim(),com=$('acCom').value.trim();
+    if(!date||jourFerme(date)||date<d0){toast('Choisis un jour d’ouverture, à partir du '+fmtD(d0)+'.','wa');return;}
+    busy('Envoi…');
+    try{
+      const quand=new Date().toLocaleString('fr-FR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+      const note=`[Devis accepté par le client le ${quand}${bc?' — '+bc:''}]${com?' '+com:''}`;
+      // Le vendeur qui a déjà pris le devis le garde ; sinon la demande repart « Nouvelle » pour les vendeurs
+      const garde=d.Statut==='Prise en charge'&&d.Vendeur_Charge;
+      const td='style="border:1px solid #d1d5db;padding:4px 8px"';
+      const b2={Type_Demande:type,Statut:garde?'Prise en charge':'Nouvelle',Date_Souhaitee:toSP(date),Mode:mode,BC_Lie:bc?_t(bc):(d.BC_Lie||null),
+        Commentaire:_t([d.Commentaire,note].filter(Boolean).join('\n'),5000),
+        Notif:'À envoyer',Notif_Dest:emailsVendeurs()||null,Notif_Objet:_t(`✅ Devis ${d.Title} accepté — ${type} pour ${d.Client||''} (${moi()})`),
+        Resume_Notif:`<p><b>${esc(userName())}</b> : le client <b>${esc(d.Client||'')}</b> a accepté le devis express <b>${esc(d.Title)}</b>${bc?' ('+esc(bc)+')':''}.</p><p>À faire : <b>${esc(type)}</b> pour le <b>${esc(fmtDJ(date))}</b> · ${esc(mode)}${garde?' — déjà pris en charge par <b>'+esc(d.Vendeur_Charge)+'</b>':''}.</p><table style="border-collapse:collapse;font-family:Arial;font-size:13px"><tr style="background:#f1f5f9"><th ${td}>Réf.</th><th ${td}>Désignation</th><th ${td}>Qté</th><th ${td}>PU HT</th></tr>${ls.map(l=>`<tr><td ${td}><b>${esc(l.ref)}</b></td><td ${td}>${esc(l.des||'')}</td><td ${td} align="right">${fmtQ(+l.qte)}</td><td ${td} align="right">${fmtE(puHT(l,tva()))}</td></tr>`).join('')}</table>${d.Devis_Lie?`<p>Devis Image n° <b>${esc(d.Devis_Lie)}</b>.</p>`:'<p>⚠️ Le devis n’est pas encore ressaisi dans Image.</p>'}${com?`<p>Commentaire : ${esc(com)}</p>`:''}<p>Dashboard › Suivi BC › bloc « 📲 Demandes terrain ».</p>`};
+      if(!DEMO)await spPatch(C.bc,DT_LISTE,id,b2);Object.assign(d,b2);
+      let fin='';
+      if(type==='Mise de côté'){const r=await creerAnnoncesCote(d,ls,d.Client||'',date);fin=r.finCote;}
+      fermerFiche();renderDemandes();
+      toast(`✓ ${d.Title} : ${type==='Mise de côté'?'mis de côté'+(fin?' jusqu’au '+fmtD(fin):''):'préparation demandée'} pour ${d.Client||''}. Les vendeurs sont prévenus.`,'ok');
+    }catch(e){erreur(e);}finally{busy();}
+  };
 }
 async function actionPrep(){
   if(!controlesDemande('prep'))return;
@@ -952,7 +996,7 @@ function renderDemandes(t){if(t!==undefined)DM_TOUS=!!t;
   box.innerHTML=tete+L.map(d=>{const ls=dtLignes(d);const st=d.Statut||'Nouvelle';
     const col=st==='Refusée'?'var(--red)':st==='Prête'?'var(--green)':['Clôturée','Annulée'].includes(st)?'#b0bec5':d.Type_Demande==='Préparation'?'var(--teal)':d.Type_Demande==='Devis express'?'var(--green)':'var(--blue)';
     return `<div class="dm" data-dm="${d.ID}" style="border-left-color:${col};cursor:pointer"><div class="h"><b class="mono">${esc(d.Title)}</b><span class="pill ${ST_CLS[st]||'p-gr'}">${esc(st)}</span><span class="muted" style="font-size:12px;margin-left:auto">${esc(dkeyLocal(d.Created)?fmtD(dkeyLocal(d.Created)).slice(0,5):'')}</span></div>
-      <div class="m"><b>${esc(d.Type_Demande||'')}</b> · ${esc(d.Client||'')}${d.Date_Souhaitee?' · pour le '+esc(fmtDJ(dkeySP(d.Date_Souhaitee))):''}${d.Vendeur_Charge?'<br>Pris en charge par <b>'+esc(d.Vendeur_Charge)+'</b>':''}${d.Motif_Refus?'<br><span style="color:var(--red)">Motif : '+esc(d.Motif_Refus)+'</span>':''}${d.Devis_Lie?'<br>Devis Image n° <b>'+esc(d.Devis_Lie)+'</b>':''}</div>
+      <div class="m"><b>${esc(d.Type_Demande||'')}</b>${/^DX-/.test(d.Title||'')&&d.Type_Demande!=='Devis express'?' <span class="pill p-ok">devis accepté</span>':''} · ${esc(d.Client||'')}${d.Date_Souhaitee?' · pour le '+esc(fmtDJ(dkeySP(d.Date_Souhaitee))):''}${d.Vendeur_Charge?'<br>Pris en charge par <b>'+esc(d.Vendeur_Charge)+'</b>':''}${d.Motif_Refus?'<br><span style="color:var(--red)">Motif : '+esc(d.Motif_Refus)+'</span>':''}${d.Devis_Lie?'<br>Devis Image n° <b>'+esc(d.Devis_Lie)+'</b>':''}</div>
       <div class="m">${ls.map(l=>`${esc(l.ref)} × ${fmtQ(l.qte)}`).join(' · ')}</div>
       <div class="m" style="color:var(--blue);font-weight:700">Voir le détail ›</div>
       ${st==='Nouvelle'&&!tous?`<button class="btn b-red" style="margin-top:8px;padding:9px" data-annuler="${d.ID}">Annuler cette demande</button>`:''}</div>`;}).join('');
@@ -981,7 +1025,8 @@ function detailDemande(id){
       ${d.Commentaire?`<div class="note">${esc(d.Commentaire)}</div>`:''}
     </div>
     <div class="btns">
-      ${d.Type_Demande==='Devis express'&&!DEMO?`<button class="btn b-green" id="dmPdf">📄 Rouvrir / renvoyer le PDF du devis</button>`:''}
+      ${d.Type_Demande==='Devis express'&&!['Annulée','Refusée'].includes(st)?`<button class="btn b-navy" id="dmAccepte">✅ Le client accepte → mettre de côté / faire préparer</button>`:''}
+      ${/^DX-/.test(d.Title||'')&&!DEMO?`<button class="btn b-green" id="dmPdf">📄 Rouvrir / renvoyer le PDF du devis</button>`:''}
       <button class="btn b-light" id="dmCopie">🧺 Reprendre ces articles dans une nouvelle demande</button>
       ${st==='Nouvelle'?`<button class="btn b-red" id="dmAnnul">Annuler cette demande</button>`:''}
     </div>`;
@@ -990,6 +1035,7 @@ function detailDemande(id){
   $('sheetBox').onclick=async ev=>{
     const r=ev.target.closest('[data-fref]');if(r){FICHE_COEF=null;ouvrirFiche(r.dataset.fref);return;}
     if(ev.target.id==='dmAnnul'){fermerFiche();annulerDemande(id);return;}
+    if(ev.target.closest('#dmAccepte')){accepterDevis(id);return;}
     if(ev.target.id==='dmCopie'){
       for(const l of ls){const a=S.idx.get(normRef(l.ref));const i=PAN.lignes.findIndex(x=>normRef(x.ref)===normRef(l.ref));
         const nl={ref:l.ref,des:l.des||(a&&a.lib)||'',qte:+l.qte,stock:a?a.stock:l.stock,dispo:a?etatArticle(a).dispo:l.dispo,frs:l.frs||(a&&a.frs)||'',tva:l.tva??(a?tvaArt(a):null),puHT:puHT(l,tva()),pv4:a&&a.pv&&a.pv[4]?a.pv[4].ht:null};
