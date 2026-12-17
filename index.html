@@ -18770,7 +18770,9 @@ init();
 // Liste Demandes_Terrain (site BondeCommande). Statuts : Nouvelle → Prise en charge → Transmise → Prête → Clôturée
 // (ou Refusée / Annulée). Un vendeur prend la demande puis la transmet au magasin :
 //  • Mise de côté : les annonces « Mise de côté » existent dès la création (Destinataires = Vendeurs) → passées à « Tous »
-//    (visibles au portail Scan, alerte au scan pour un autre client, libération auto à la livraison) ;
+//    (visibles au portail Scan, alerte au scan pour un autre client) ET une préparation PREP- est créée : le magasinier
+//    met le matériel de côté physiquement ; le vendeur saisit ensuite le n° de BL (« Prendre en charge » d'une préparation),
+//    le n° est reporté dans BL_Lie des annonces → libération auto à la livraison ;
 //  • Préparation : session « Préparation matériel » PREP-… (BL en attente du Scan) → « À affecter » une fois terminée ;
 //  • Devis express : à ressaisir dans Image, puis n° du devis Image noté.
 // Mails : le flux DT_Notifications envoie Resume_Notif à Notif_Dest quand Notif = « À envoyer ».
@@ -18793,20 +18795,34 @@ async function dtCharger(){
 async function dtRapprocher(){
   for(const d of (DATA.dt||[]).filter(x=>['Transmise','Prête'].includes(x.Statut))){
     let maj=null;
-    if(d.Type_Demande==='Préparation'&&d.ID_Session){
+    if(d.ID_Session){
       const s=(DATA.sessionsScan||[]).find(x=>x.ID===+d.ID_Session);
       if(!s)continue;
       const num=String(f(s,'Numero_BL')||''),st=_normTxt(f(s,'Statut')||'');
-      if(!num.startsWith('PREP-'))maj={Statut:'Clôturée',BC_Lie:d.BC_Lie||null,Commentaire:((d.Commentaire||'')+`\n[Affectée au BL ${num}]`).trim()};
+      if(!num.startsWith('PREP-')){
+        maj={Statut:'Clôturée',BC_Lie:d.BC_Lie||null,Commentaire:((d.Commentaire||'')+`\n[Affectée au BL ${num}]`).trim()};
+        // Mise de côté : le BL est noté sur les annonces → libération automatique quand le client a été livré
+        for(const aid of String(d.Annonce_IDs||'').split(';').map(Number).filter(Boolean)){
+          const a=(DATA.annonces||[]).find(x=>x.ID===aid);if(a&&f(a,'BL_Lie')===num)continue;
+          try{await spPatch('sites/BondeCommande','Annonces',aid,{BL_Lie:num});if(a)a.BL_Lie=num;}catch(e){console.warn('[Demandes terrain] BL_Lie',aid,e.message);}
+        }
+      }
       else if(d.Statut==='Transmise'&&/termin|ecart|contr/.test(st))maj={Statut:'Prête',...dtNotifDemandeur(d,`✅ Préparation ${d.Title} prête — ${d.Client||''}`,
-        `<p>La préparation <b>${dtEsc(d.Title)}</b> pour <b>${dtEsc(d.Client||'')}</b> est <b>prête au magasin</b> (${dtEsc(num)}).</p><p>Le vendeur ${dtEsc(d.Vendeur_Charge||'')} l'affectera au BL quand le client viendra.</p>`)};
-    }else if(d.Type_Demande==='Mise de côté'){
+        `<p>${d.Type_Demande==='Mise de côté'?'La mise de côté':'La préparation'} <b>${dtEsc(d.Title)}</b> pour <b>${dtEsc(d.Client||'')}</b> est <b>prête au magasin</b> (${dtEsc(num)}).</p><p>Le vendeur ${dtEsc(d.Vendeur_Charge||'')} fera le BL et saisira son n° dans le Dashboard.</p>`)};
+    }else if(d.Type_Demande==='Mise de côté'){   // anciennes mises de côté sans préparation
       const ids=String(d.Annonce_IDs||'').split(';').map(Number).filter(Boolean);
       const A=ids.map(id=>(DATA.annonces||[]).find(a=>a.ID===id)).filter(Boolean);
       if(ids.length&&A.length===ids.length&&A.every(annExpiree))maj={Statut:'Clôturée'};
     }
     if(maj){try{await spPatch('sites/BondeCommande',DT_L,d.ID,maj);Object.assign(d,maj);}catch(e){console.warn('[Demandes terrain]',d.Title,e.message);}}
   }
+}
+function dtEtatSession(d){
+  const s=(DATA.sessionsScan||[]).find(x=>x.ID===+d.ID_Session);if(!s)return '';
+  const st=_normTxt(f(s,'Statut')||'');const mag=f(s,'Magasinier');
+  if(/termin|ecart|contr/.test(st))return 'prête';
+  if(/cours|scan/.test(st))return 'en préparation'+(mag?' par '+mag:'');
+  return 'en attente du magasinier';
 }
 function dtNotifDemandeur(d,objet,html){
   if(!d.Demandeur_Email)return {};
@@ -18836,13 +18852,14 @@ function dtCarte(d){
     return `<span style="display:inline-block;background:#fff;border:1px solid ${coul.bd}33;border-radius:5px;padding:1px 7px;margin:2px 4px 2px 0;font-size:12px"><b style="font-family:var(--font-mono)">${dtEsc(l.ref)}</b> × <b>${dtEsc(l.qte)}</b> <span style="color:var(--text-muted)">${dtEsc(String(l.des||'').slice(0,40))}${s!=null?` · stock ${s}`:''}${l.puTTC?` · ${Number(l.puTTC).toFixed(2).replace('.',',')} € TTC`:''}</span>${manque?' <b style="color:var(--red)">⚠ manque</b>':''}</span>`;}).join('');
   const quand=d.Date_Souhaitee?`pour le <b>${dtJJMM(d.Date_Souhaitee)}</b>${d.Mode?' · '+dtEsc(d.Mode):''}`:'';
   const etat=st==='Nouvelle'?'<b>À prendre en charge</b>':st==='Prise en charge'?`Pris par <b>${dtEsc(d.Vendeur_Charge||'?')}</b>${ty==='Devis express'?' — à ressaisir dans Image':' — à transmettre au magasin'}`
-    :st==='Transmise'?(ty==='Préparation'?`Au magasin (préparation ${dtEsc(((DATA.sessionsScan||[]).find(s=>s.ID===+d.ID_Session)||{}).Numero_BL||'')})`:'Visible au magasin')+` · ${dtEsc(d.Vendeur_Charge||'')}`
-    :st==='Prête'?`<b>Prête au magasin</b> — à affecter au BL quand le client vient (Livraison Magasin › À affecter)`:dtEsc(st);
+    :st==='Transmise'?(d.ID_Session?`Au magasin : ${dtEsc(((DATA.sessionsScan||[]).find(s=>s.ID===+d.ID_Session)||{}).Numero_BL||'préparation')} — ${dtEsc(dtEtatSession(d))}`:'Message visible au magasin, <b>pas encore de préparation</b>')+` · ${dtEsc(d.Vendeur_Charge||'')}`
+    :st==='Prête'?`<b>✅ Prête au magasin</b> — fais le BL dans Image, puis « 🧾 Saisir le n° de BL »`:dtEsc(st);
   const B=(lbl,fn,cls='navy')=>`<button class="btn ${cls}" style="height:28px;font-size:12px;white-space:nowrap" onclick="${fn}">${lbl}</button>`;
   let bt='';
   if(st==='Nouvelle')bt=B('✋ Je prends',`dtPrendre(${d.ID})`)+B('✕ Refuser',`dtRefuser(${d.ID})`,'');
   else if(st==='Prise en charge')bt=(ty==='Devis express'?B('✅ Ressaisi dans Image',`dtDevisImage(${d.ID})`)+B('📄 PDF',`dtPdf(${d.ID})`,''):B('📲 Transmettre au magasin',`dtTransmettre(${d.ID})`))+B('✕ Refuser',`dtRefuser(${d.ID})`,'');
-  else if(st==='Transmise'||st==='Prête')bt=B('✓ Clôturer',`dtCloturer(${d.ID})`,'');
+  else if(st==='Prête'||(st==='Transmise'&&d.ID_Session))bt=(d.ID_Session&&(DATA.sessionsScan||[]).some(s=>s.ID===+d.ID_Session)?B('🧾 Saisir le n° de BL',`openPrendreEnChargePrepLibre(${+d.ID_Session})`):'')+B('✓ Clôturer',`dtCloturer(${d.ID})`,'');
+  else if(st==='Transmise')bt=B('🛠️ Faire préparer au magasin',`dtPreparerCote(${d.ID})`)+B('✓ Clôturer',`dtCloturer(${d.ID})`,'');
   return `<div style="display:flex;gap:10px;align-items:flex-start;background:${coul.bg};border:1.5px solid ${coul.bd};border-left:6px solid ${coul.bd};border-radius:var(--radius-sm);padding:9px 12px;margin-bottom:6px">
     <span style="font-size:17px">${ico}</span>
     <div style="flex:1;font-size:13px;color:${coul.tx};line-height:1.45">
@@ -18878,31 +18895,34 @@ async function dtTransmettre(id){
   let d;try{d=await dtRelire(id);}catch(e){toast('🔴 '+e.message,'ko');return;}
   if(d.Statut!=='Prise en charge'){toast('Cette demande a déjà avancé : actualise.','ko');renderTerrain();return;}
   const L=dtLignes(d);
-  if(d.Type_Demande==='Mise de côté'){
-    const ids=String(d.Annonce_IDs||'').split(';').map(Number).filter(Boolean);
-    if(!await showConfirm(`📲 Transmettre ${d.Title} au magasin ?`,`La mise de côté pour <strong>${dtEsc(d.Client)}</strong> (${L.map(l=>dtEsc(l.ref)+' × '+dtEsc(l.qte)).join(', ')}) s'affiche dans « Messages du bureau » du portail Scan.`,'📲 Transmettre','submit'))return;
-    try{
-      for(const aid of ids){await spPatch('sites/BondeCommande','Annonces',aid,{Destinataires:'Tous'});const a=(DATA.annonces||[]).find(x=>x.ID===aid);if(a)a.Destinataires='Tous';}
-      const b={Statut:'Transmise',Date_Transmission:new Date().toISOString()};await spPatch('sites/BondeCommande',DT_L,id,b);Object.assign(d,b);
-      renderTerrain();renderAnnonces();toast(`📲 ${d.Title} transmise au magasin.`);
-    }catch(e){toast('🔴 '+e.message,'ko');}
-    return;
-  }
-  if(d.Type_Demande!=='Préparation')return;
+  if(!['Mise de côté','Préparation'].includes(d.Type_Demande))return;
+  const cote=d.Type_Demande==='Mise de côté';
   const ref=dtPrepRef();
-  if(!await showConfirm(`📲 Envoyer la préparation au magasin ?`,`Une préparation <strong>${ref}</strong> pour <strong>${dtEsc(d.Client)}</strong>${d.Date_Souhaitee?' (pour le '+dtJJMM(d.Date_Souhaitee)+')':''} arrive dans « BL en attente » du portail Scan :<br>${L.map(l=>`• ${dtEsc(l.ref)} × ${dtEsc(l.qte)} ${dtEsc(l.des||'')}`).join('<br>')}<br><br>Une fois préparée, elle passe dans « À affecter » : tu l'affectes au BL quand le client vient.`,'📲 Envoyer au magasin','submit'))return;
+  if(!await showConfirm(`📲 Envoyer ${d.Title} au magasin ?`,`${cote?'Le magasinier <strong>met de côté</strong>':'Le magasinier <strong>prépare</strong>'} pour <strong>${dtEsc(d.Client)}</strong>${d.Date_Souhaitee?' (pour le '+dtJJMM(d.Date_Souhaitee)+')':''} — fiche <strong>${ref}</strong> dans « BL en attente » du portail Scan :<br>${L.map(l=>`• ${dtEsc(l.ref)} × ${dtEsc(l.qte)} ${dtEsc(l.des||'')}`).join('<br>')}<br><br>Quand c'est prêt, la demande passe « ✅ Prête » ici : tu fais le BL dans Image puis « 🧾 Saisir le n° de BL ».${cote?' La mise de côté reste bloquée (« NE PAS VENDRE ») jusqu’à la livraison.':''}`,'📲 Envoyer au magasin','submit'))return;
+  await dtCreerPrep(d,ref,true);
+}
+// Mise de côté déjà transmise (avant le 17/12) sans préparation : on crée la préparation
+async function dtPreparerCote(id){
+  const d=(DATA.dt||[]).find(x=>x.ID===id);if(!d||d.ID_Session)return;
+  const ref=dtPrepRef();
+  if(!await showConfirm(`🛠️ Faire préparer ${d.Title} ?`,`Le magasinier met le matériel de côté pour <strong>${dtEsc(d.Client)}</strong> (fiche <strong>${ref}</strong> dans « BL en attente »). Tu saisiras ensuite le n° de BL ici.`,'🛠️ Envoyer au magasin','submit'))return;
+  await dtCreerPrep(d,ref,false);
+}
+async function dtCreerPrep(d,ref,transmission){
+  const id=d.ID,L=dtLignes(d),cote=d.Type_Demande==='Mise de côté';
   try{
+    if(cote&&transmission)for(const aid of String(d.Annonce_IDs||'').split(';').map(Number).filter(Boolean)){await spPatch('sites/BondeCommande','Annonces',aid,{Destinataires:'Tous'});const a=(DATA.annonces||[]).find(x=>x.ID===aid);if(a)a.Destinataires='Tous';}
     const body={Title:`${ref} - ${d.Client||''}`.trim(),Type_Operation:'Préparation matériel',Numero_BL:ref,Client:d.Client||'',Vendeur_Emetteur:vendeurConnecte()||d.Vendeur_Charge||'',
       Date_Emission:new Date().toISOString().slice(0,10)+'T12:00:00Z',Statut:'BL Émis',Date_Livraison_Prevue:d.Date_Souhaitee||null};
-    if(SESS_COLS_OPT.Contact_Client)body.Contact_Client=`${d.Demandeur||''} — demande ${d.Title}${d.Date_Souhaitee?', pour le '+dtJJMM(d.Date_Souhaitee):''}${d.Mode&&d.Mode!=='Enlèvement au magasin'?' ('+d.Mode+')':''}`.slice(0,255);
+    if(SESS_COLS_OPT.Contact_Client)body.Contact_Client=`${cote?'📦 MISE DE CÔTÉ — ':''}${d.Demandeur||''} — demande ${d.Title}${d.Date_Souhaitee?', pour le '+dtJJMM(d.Date_Souhaitee):''}${d.Mode&&d.Mode!=='Enlèvement au magasin'?' ('+d.Mode+')':''}`.slice(0,255);
     const c=await spPost('sites/BondeCommande','Sessions_Scan',body);
     const sess={...body,ID:c.ID??c.Id,Created:new Date().toISOString()};
     if(!sess.ID)throw new Error('Session magasin non créée.');
     DATA.sessionsScan=[sess,...(DATA.sessionsScan||[])];
     for(const l of L)await syncLigneToScan(sess,l.ref,l.des||l.ref,+l.qte,0);
-    const b={Statut:'Transmise',Date_Transmission:new Date().toISOString(),ID_Session:sess.ID};
+    const b={Statut:'Transmise',Date_Transmission:d.Date_Transmission||new Date().toISOString(),ID_Session:sess.ID};
     await spPatch('sites/BondeCommande',DT_L,id,b);Object.assign(d,b);
-    renderTerrain();if(typeof renderPreparations==='function')try{renderPreparations();updateBadges();}catch(e){}
+    renderTerrain();if(cote)renderAnnonces();if(typeof renderPreparations==='function')try{renderPreparations();updateBadges();}catch(e){}
     toast(`📲 ${d.Title} envoyée au magasin (${ref}).`);
   }catch(e){toast('🔴 '+e.message,'ko');}
 }

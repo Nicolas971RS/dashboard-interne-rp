@@ -529,7 +529,10 @@ function ralIndex(lignes,bcs,auj,maxJ){
 const expiree=a=>{const e=a.Expire_Le;return !!e&&dkeySP(e)<todayKey();};
 function reservations(ref){const R=normRef(ref);return S.ann.filter(a=>!expiree(a)&&normRef(a.Article)===R);}
 function preparations(ref){
-  const R=normRef(ref);const ids=new Map(S.sess.filter(s=>/pr[ée]paration/i.test(String(s.Type_Operation&&s.Type_Operation.Value||s.Type_Operation||''))).map(s=>[s.ID,s]));
+  const R=normRef(ref);
+  // La préparation d'une mise de côté est déjà comptée dans « mis de côté » (annonce) : pas de double comptage
+  const cotes=new Set(S.dt.filter(d=>d.Type_Demande==='Mise de côté'&&d.ID_Session).map(d=>+d.ID_Session));
+  const ids=new Map(S.sess.filter(s=>!cotes.has(s.ID)&&/pr[ée]paration/i.test(String(s.Type_Operation&&s.Type_Operation.Value||s.Type_Operation||''))).map(s=>[s.ID,s]));
   const out=[];for(const l of S.lsc){const s=ids.get(+l.Session_ScanId);if(!s||normRef(l.Reference_Article)!==R)continue;
     const q=Math.max(+l.Quantite_Attendue||0,+l.Quantite_Scannee||0);if(q>0)out.push({q,s});}
   return out;
@@ -700,7 +703,7 @@ function renderPanier(){
     ${manques.length?`<button class="btn b-light" data-act="achat">🛒 Demander une commande fournisseur (${manques.length} article${manques.length>1?'s':''} en manque)</button>`:''}
     <button class="btn b-red" data-act="vider">Vider la demande</button>
   </div>
-  <div class="note" style="margin-top:12px">📦 <b>Mettre de côté</b> : bloqué tout de suite pour les vendeurs (« NE PAS VENDRE »), visible au magasin quand un vendeur le transmet.<br>🛠️ <b>Faire préparer</b> : un vendeur l'envoie au magasin, qui prépare pour la date.<br>Les 4 vendeurs reçoivent la demande par mail.</div>`;
+  <div class="note" style="margin-top:12px">📦 <b>Mettre de côté</b> : bloqué tout de suite pour les vendeurs (« NE PAS VENDRE ») ; un vendeur l'envoie au magasin, qui met le matériel de côté ; le vendeur fait le BL quand c'est prêt.<br>🛠️ <b>Faire préparer</b> : un vendeur l'envoie au magasin, qui prépare pour la date.<br>Les 4 vendeurs reçoivent la demande par mail.</div>`;
 }
 let _cliH=null;
 async function suggClients(q){
@@ -729,7 +732,7 @@ const lignesJSON=()=>JSON.stringify(PAN.lignes.map(l=>({ref:l.ref,des:_t(l.des,1
 function mailVendeurs(num,type){
   const td='style="border:1px solid #d1d5db;padding:4px 8px"';
   return `<p><b>${esc(userName())}</b> a fait la demande <b>${esc(num)}</b> depuis le terrain : <b>${esc(type)}</b>.</p>
-<p>Client : <b>${esc(PAN.client)}</b>${PAN.chantier?' · '+esc(PAN.chantier):''}<br>Pour le : <b>${esc(fmtDJ(PAN.date))} ${esc(fmtD(PAN.date))}</b> · ${esc(PAN.mode)}</p>
+<p>Client : <b>${esc(PAN.client)}</b>${PAN.chantier?' · '+esc(PAN.chantier):''}<br>Pour le : <b>${esc(fmtDJ(PAN.date))}</b> · ${esc(PAN.mode)}</p>
 <table style="border-collapse:collapse;font-family:Arial;font-size:13px"><tr style="background:#f1f5f9"><th ${td}>Réf.</th><th ${td}>Désignation</th><th ${td}>Qté</th><th ${td}>Dispo estimé</th></tr>
 ${PAN.lignes.map(l=>{const a=S.idx.get(normRef(l.ref));const d=a?etatArticle(a).dispo:l.dispo;return `<tr><td ${td}><b>${esc(l.ref)}</b></td><td ${td}>${esc(l.des)}</td><td ${td} align="right">${fmtQ(+l.qte)}</td><td ${td} align="right">${fmtQ(d)}</td></tr>`;}).join('')}</table>
 ${PAN.com?`<p>Commentaire : ${esc(PAN.com)}</p>`:''}<p>À prendre en charge dans le Dashboard › Suivi BC › bloc « 📲 Demandes terrain ».</p>`;
