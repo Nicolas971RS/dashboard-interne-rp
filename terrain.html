@@ -908,10 +908,59 @@ function renderDemandes(t){if(t!==undefined)DM_TOUS=!!t;
   if(!L.length){box.innerHTML=tete+'<div class="empty">Aucune demande pour l’instant.</div>';return;}
   box.innerHTML=tete+L.map(d=>{const ls=dtLignes(d);const st=d.Statut||'Nouvelle';
     const col=st==='Refusée'?'var(--red)':st==='Prête'?'var(--green)':['Clôturée','Annulée'].includes(st)?'#b0bec5':d.Type_Demande==='Préparation'?'var(--teal)':d.Type_Demande==='Devis express'?'var(--green)':'var(--blue)';
-    return `<div class="dm" style="border-left-color:${col}"><div class="h"><b class="mono">${esc(d.Title)}</b><span class="pill ${ST_CLS[st]||'p-gr'}">${esc(st)}</span><span class="muted" style="font-size:12px;margin-left:auto">${esc(dkeyLocal(d.Created)?fmtD(dkeyLocal(d.Created)).slice(0,5):'')}</span></div>
+    return `<div class="dm" data-dm="${d.ID}" style="border-left-color:${col};cursor:pointer"><div class="h"><b class="mono">${esc(d.Title)}</b><span class="pill ${ST_CLS[st]||'p-gr'}">${esc(st)}</span><span class="muted" style="font-size:12px;margin-left:auto">${esc(dkeyLocal(d.Created)?fmtD(dkeyLocal(d.Created)).slice(0,5):'')}</span></div>
       <div class="m"><b>${esc(d.Type_Demande||'')}</b> · ${esc(d.Client||'')}${d.Date_Souhaitee?' · pour le '+esc(fmtDJ(dkeySP(d.Date_Souhaitee))):''}${d.Vendeur_Charge?'<br>Pris en charge par <b>'+esc(d.Vendeur_Charge)+'</b>':''}${d.Motif_Refus?'<br><span style="color:var(--red)">Motif : '+esc(d.Motif_Refus)+'</span>':''}${d.Devis_Lie?'<br>Devis Image n° <b>'+esc(d.Devis_Lie)+'</b>':''}</div>
       <div class="m">${ls.map(l=>`${esc(l.ref)} × ${fmtQ(l.qte)}`).join(' · ')}</div>
+      <div class="m" style="color:var(--blue);font-weight:700">Voir le détail ›</div>
       ${st==='Nouvelle'&&!tous?`<button class="btn b-red" style="margin-top:8px;padding:9px" data-annuler="${d.ID}">Annuler cette demande</button>`:''}</div>`;}).join('');
+}
+// Détail d'une demande : articles, quantités, prix, état ; reprendre dans une nouvelle demande ; PDF du devis
+function detailDemande(id){
+  const d=S.dt.find(x=>x.ID===id);if(!d)return;
+  const ls=dtLignes(d);const st=d.Statut||'Nouvelle';
+  const avecPrix=ls.filter(l=>+l.puTTC>0);const tot=totauxDevis(avecPrix,tva());
+  const dk=iso=>iso?fmtD(dkeyLocal(iso)):'';
+  const h=`<div class="hd"><div><h2 class="mono">${esc(d.Title)}</h2><div class="sub"><b>${esc(d.Type_Demande||'')}</b> · ${esc(d.Client||'')}${d.Chantier?' · '+esc(d.Chantier):''}</div>
+      <div style="margin-top:6px"><span class="pill ${ST_CLS[st]||'p-gr'}">${esc(st)}</span></div></div><button class="x" onclick="fermerFiche()">✕</button></div>
+    <div class="sec"><h3>Articles</h3>
+      ${ls.map(l=>{const a=S.idx.get(normRef(l.ref));const e=a?etatArticle(a):null;
+        return `<div class="ln" ${a?`data-fref="${esc(l.ref)}" style="cursor:pointer"`:''}><span><b class="mono">${esc(l.ref)}</b> × <b>${fmtQ(+l.qte)}</b><br><span class="muted" style="font-size:12.5px">${esc(l.des||'')}</span>
+          <br><span style="font-size:12px">${l.puTTC?`<b>${fmtE(+l.puTTC)} TTC</b> · `:''}dispo à la demande ${fmtQ(l.dispo)}${e?` · <b>aujourd'hui ${fmtQ(e.dispo)}</b>`:''}</span></span>${a?'<span class="muted">›</span>':''}</div>`;}).join('')||'<div class="muted">Aucun article.</div>'}
+      ${tot.ttc>0?`<div style="margin-top:8px"><div class="tot"><span>Total HT</span><b>${fmtE(tot.ht)}</b></div><div class="tot"><span>TVA ${fmtN(tva(),1)} %</span><span>${fmtE(tot.tva)}</span></div><div class="tot big"><span>Total TTC</span><span>${fmtE(tot.ttc)}</span></div></div>`:''}
+    </div>
+    <div class="sec"><h3>Suivi</h3>
+      <div class="ln"><span>Créée</span><span>${esc(dk(d.Created))} · ${esc(d.Demandeur||'')}</span></div>
+      ${d.Date_Souhaitee?`<div class="ln"><span>Pour le</span><span>${esc(fmtDJ(dkeySP(d.Date_Souhaitee)))}${d.Mode?' · '+esc(d.Mode):''}</span></div>`:''}
+      ${d.Vendeur_Charge?`<div class="ln"><span>Pris en charge</span><span>${esc(d.Vendeur_Charge)}${d.Date_Prise?' · '+esc(dk(d.Date_Prise)):''}</span></div>`:''}
+      ${d.Date_Transmission?`<div class="ln"><span>Transmis au magasin</span><span>${esc(dk(d.Date_Transmission))}</span></div>`:''}
+      ${d.Devis_Lie?`<div class="ln"><span>Devis Image</span><b>${esc(d.Devis_Lie)}</b></div>`:''}
+      ${d.Motif_Refus?`<div class="err">Refusée : ${esc(d.Motif_Refus)}</div>`:''}
+      ${d.Commentaire?`<div class="note">${esc(d.Commentaire)}</div>`:''}
+    </div>
+    <div class="btns">
+      ${d.Type_Demande==='Devis express'&&!DEMO?`<button class="btn b-green" id="dmPdf">📄 Rouvrir / renvoyer le PDF du devis</button>`:''}
+      <button class="btn b-light" id="dmCopie">🧺 Reprendre ces articles dans une nouvelle demande</button>
+      ${st==='Nouvelle'?`<button class="btn b-red" id="dmAnnul">Annuler cette demande</button>`:''}
+    </div>`;
+  $('sheetBox').innerHTML=h;$('sheet').classList.remove('hidden');$('sheetBox').scrollTop=0;
+  $('sheetBox').oninput=null;
+  $('sheetBox').onclick=async ev=>{
+    const r=ev.target.closest('[data-fref]');if(r){FICHE_COEF=1.30;ouvrirFiche(r.dataset.fref);return;}
+    if(ev.target.id==='dmAnnul'){fermerFiche();annulerDemande(id);return;}
+    if(ev.target.id==='dmCopie'){
+      for(const l of ls){const a=S.idx.get(normRef(l.ref));const i=PAN.lignes.findIndex(x=>normRef(x.ref)===normRef(l.ref));
+        const nl={ref:l.ref,des:l.des||(a&&a.lib)||'',qte:+l.qte,stock:a?a.stock:l.stock,dispo:a?etatArticle(a).dispo:l.dispo,frs:l.frs||(a&&a.frs)||'',puTTC:+l.puTTC||null,pv4:a&&a.pv&&a.pv[4]?a.pv[4].ttc:null};
+        if(i>=0)PAN.lignes[i]=nl;else PAN.lignes.push(nl);}
+      if(!PAN.client)PAN.client=d.Client||'';panSave();fermerFiche();vue('panier');toast('Articles repris dans ta demande.','ok');return;}
+    if(ev.target.id==='dmPdf'){
+      busy('Ouverture du devis…');
+      try{const r2=await fetch(`${listUrl(C.bc,DT_LISTE)}(${id})/AttachmentFiles`,{headers:await H()});await _check(r2,'Pièces jointes');
+        const f=((await r2.json()).value||[]).find(x=>/\.pdf$/i.test(x.FileName||''));if(!f){toast('PDF introuvable sur la demande.','wa');return;}
+        const r3=await fetch(`${C.spRoot}${webDeduit(f.ServerRelativeUrl)||'/'+C.bc}/_api/web/GetFileByServerRelativePath(decodedurl=${spQ(f.ServerRelativeUrl)})/$value`,{headers:await H()});await _check(r3,'PDF');
+        await partagerPdf(new Uint8Array(await r3.arrayBuffer()),f.FileName,`Bonjour, voici notre devis ${d.Title}${d.Client?' pour '+d.Client:''}. Réseaux Plus — ${moi()}`);}
+      catch(e){erreur(e);}finally{busy();}
+    }
+  };
 }
 async function annulerDemande(id){
   const d=S.dt.find(x=>x.ID===id);if(!d||d.Statut!=='Nouvelle')return;
@@ -983,7 +1032,7 @@ function brancher(){
     if(e.target.id==='pDate'){const v=e.target.value;if(v&&jourFerme(v)){toast('Le magasin est fermé ce jour-là : choisis un jour du lundi au vendredi.','wa');e.target.value=premierJour(new Date());}lirePanierForm();renderPanier();return;}
     lirePanierForm();
   });
-  $('demandes').addEventListener('click',e=>{const t=e.target.closest('[data-dmt]');if(t){renderDemandes(t.dataset.dmt==='1');return;}const b=e.target.closest('[data-annuler]');if(b)annulerDemande(+b.dataset.annuler);});
+  $('demandes').addEventListener('click',e=>{const t=e.target.closest('[data-dmt]');if(t){renderDemandes(t.dataset.dmt==='1');return;}const b=e.target.closest('[data-annuler]');if(b){annulerDemande(+b.dataset.annuler);return;}const c=e.target.closest('[data-dm]');if(c)detailDemande(+c.dataset.dm);});
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&S.charge&&Date.now()-(S._vu||0)>10*60e3){S._vu=Date.now();rafraichir(false);}});
   window.addEventListener('resize',hauteurTop);
 }
