@@ -5060,6 +5060,8 @@ const arcNorm=s=>String(s||'').toUpperCase().replace(/[\s.\-\/]/g,'');
 const IMAGE_REF_FRS_MAX=15;
 // Fournisseur qui confirme au mètre (ex. FERRO : « MTS ») un BC passé à la pièce : on ramène l'ARC à la pièce.
 // Longueur d'une pièce = prix BC ÷ prix ARC (arrondi à 5 cm) ; à défaut, la longueur lue dans la désignation (« 3M », « 5,60 M », « 6ML »).
+// prix « au 100 m » (COURANT « 53,3200/100m ») ou « /1M » (DYKA) : ramené au mètre
+function arcPrixPar(t){const m=String(t||'').trim().match(/^(\d[\d\s.]*,\d+)\s*\/\s*(\d*)\s*(M|ML|MT|MTS)$/i);if(!m)return null;const v=arcNum(m[1]),d=+(m[2]||1);return v!=null&&d>0?Math.round(v/d*1e6)/1e6:null;}
 function arcLongueurDes(d){const m=[...String(d||'').matchAll(/(\d+(?:[.,]\d+)?)\s*M(?:L|TS?)?\b/gi)].map(x=>parseFloat(x[1].replace(',','.'))).filter(v=>v>=1&&v<=500);return m.length?m[m.length-1]:null;}   // barres de 3 à 6 m, couronnes de 25 à 100 m
 // Conditionnement écrit sur la ligne de l'ARC : « 12 SACHET 100 PIECES », « BOITE DE 50 », « CARTON 25 PCS »
 function arcPaquet(txt){const m=String(txt||'').toUpperCase().match(/\b(SACHETS?|BOITES?|BOÎTES?|CARTONS?|PAQUETS?|SACS?|LOTS?|COLIS)\s*(?:DE\s*)?(\d+)\s*(?:PIECES?|PIÈCES?|PCES?|PCS|PC|U)?\b/);return m&&+m[2]>1?+m[2]:null;}
@@ -5143,7 +5145,7 @@ function arcAnalyse(pages,c){
   const lireLigne=(row,refs)=>{
     const its=row.items.filter(it=>!refs.includes(arcNorm(it.s))&&!refs.some(r=>r.length>=5&&arcNorm(it.s).includes(r)&&arcNum(it.s)==null));
     // « 32,83 8207,50 » lus en un seul bloc sur un scan : on sépare les nombres
-    const ns=its.flatMap(it=>{const v=arcNum(it.s);if(v!=null)return [v];const t=String(it.s).trim().split(/\s+/);return t.length>1&&t.every(x=>/^\d+(,\d+)?$/.test(x))?t.map(arcNum):[];}).filter(n=>n!=null);
+    const ns=its.flatMap(it=>{const v=arcNum(it.s);if(v!=null)return [v];const pm=arcPrixPar(it.s);if(pm!=null)return [pm];const t=String(it.s).trim().split(/\s+/);return t.length>1&&t.every(x=>/^\d+(,\d+)?$/.test(x))?t.map(arcNum):[];}).filter(n=>n!=null);
     const des=its.filter(it=>arcNum(it.s)==null).map(it=>it.s).join(' ');
     return {ns,des};
   };
@@ -5239,11 +5241,15 @@ function arcAnalyse(pages,c){
   // de même quantité et même montant (à la tolérance près) sont le même article — seulement si l'appariement est unique
   const tolC=Math.max(0.05,param('ARC_TOL_EUR')||0);
   r.lignes.filter(l=>!l.trouve&&l.qb>0).forEach(l=>{
-    const ok=x=>x._ns.some(n=>Math.abs(n-l.qb)<0.001)&&l.mb!=null&&Math.abs(x.ma-l.mb)<=Math.max(tolC,l.mb*0.05);
+    const lg=arcLongueurDes(l.des);
+    const ok=x=>x._ns.some(n=>Math.abs(n-l.qb)<0.001||(lg&&Math.abs(n/lg-l.qb)<Math.max(0.01,l.qb*0.001)))&&l.mb!=null&&Math.abs(x.ma-l.mb)<=Math.max(tolC,l.mb*0.05);
     const C=r.enPlus.filter(ok);if(C.length!==1)return;if(r.lignes.filter(z=>!z.trouve&&z.qb>0&&ok.call(null,C[0])&&Math.abs(z.qb-l.qb)<0.001&&Math.abs((z.mb||0)-(l.mb||0))<0.01).length!==1)return;
     const x=C[0];r.enPlus.splice(r.enPlus.indexOf(x),1);pris.add(x._i);
     l.trouve=true;l.variante=x.ref;l.rapproche=true;l.qa=l.qb;l.ma=x.ma;l.pa=Math.round(x.ma/l.qb*10000)/10000;
-    const d=Math.round((x.ma-l.mb)*100)/100;if(Math.abs(d)>tolC)l.ecarts.push('mtt');else if(Math.abs(d)>=0.01)l.arrondi={ma:x.ma,d,centimes:true};
+    const d=Math.round((x.ma-l.mb)*100)/100;
+    // Image arrondit le prix à 2 décimales (2,18 €/m × 5,80 m = 12,644 → 12,64) : pas un écart
+    const arrImg=l.pb>0&&Math.round(l.pa*100)===Math.round(l.pb*100);
+    if(Math.abs(d)>tolC&&!arrImg)l.ecarts.push('mtt');else if(Math.abs(d)>tolC)l.arrondi={ma:x.ma,d,centimes:false};else if(Math.abs(d)>=0.01)l.arrondi={ma:x.ma,d,centimes:true};
   });
   r.enPlus.forEach(x=>{delete x._ns;delete x._i;});
   r.fraisTxt=txt.filter(t=>ARC_FRAIS.test(t)).map(t=>({t,n:(t.match(/\d[\d\s.]*,\d{2}/g)||[]).map(arcNum).filter(v=>v!=null)}));
@@ -5253,7 +5259,7 @@ function arcAnalyse(pages,c){
     for(const r2 of rows.slice(i+1,i+3)){const it=r2.items.find(x=>/^\d[\d\s.]*,\d{2}$/.test(x.s)&&Math.abs(x.x-hx)<45);if(it){const v=arcNum(it.s);if(v>0){r.fraisCol.push({lab,v});break;}}}
     break;}});
   // colonne « Délai » du tableau (CAHORS…) : la date la plus tardive lue sur les lignes d'articles retrouvées
-  if(!r.dispo&&txt.some(t0=>{const t=String(t0).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,'');return /delai|expedition|dateprevue/i.test(t)&&/ref|designation|description|quantit|article/i.test(t);})){const D=[...pris].map(i=>arcDate(txt[i])).filter(Boolean).sort();if(D.length)r.dispo=D[D.length-1];}
+  if(!r.dispo&&txt.some((t0,i)=>{const t=txt.slice(i,i+2).join(' ').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,'');return /delai|expedition|dateprevue|^livraison(livraison)?(demandee|acceptee)?(produit|ref|designation)/i.test(t)&&/ref|designation|description|quantit|article/i.test(t);})){const D=[...pris].map(i=>arcDate(txt[i])).filter(Boolean).sort();if(D.length)r.dispo=D[D.length-1];}
   const L=r.lignes;
   r.nbEcarts=L.filter(l=>l.ecarts.length).length;r.nbAbsents=L.filter(l=>!l.trouve).length;
   r.totalBC=c.Montant_HT!=null?c.Montant_HT:Math.round(L.reduce((s,l)=>s+(l.mb||0),0)*100)/100;
