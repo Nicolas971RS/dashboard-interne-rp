@@ -678,6 +678,7 @@ body.rp-busy,body.rp-busy *{cursor:progress!important}
         <button onclick="clearKpiFocus()" style="background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:13px;padding:4px 10px;border-radius:var(--radius-sm);font-family:var(--font-body);">✕ Retirer le filtre</button>
       </div>
 
+      <div id="terrain-bandeau"></div>
       <div id="annonces-bandeau"></div>
 
       <!-- ══ SECTION ARRIVÉES DU JOUR ══ -->
@@ -2015,9 +2016,9 @@ function renderAnnonces(){
   const list=(DATA.annonces||[]).filter(a=>!annExpiree(a)).sort((x,y)=>annNonLue(y)-annNonLue(x));
   const cotes=list.filter(annEstCote),infos=list.filter(a=>!annEstCote(a));
   const pied=a=>{
-    const src=f(a,'Source')==='Magasin'?'<span style="background:#0e2d57;color:#fff;border-radius:4px;padding:1px 6px;font-size:10px;font-weight:700;margin-right:4px">🏬 MAGASIN</span>':'';
+    const src=f(a,'Source')==='Magasin'?'<span style="background:#0e2d57;color:#fff;border-radius:4px;padding:1px 6px;font-size:10px;font-weight:700;margin-right:4px">🏬 MAGASIN</span>':f(a,'Source')==='Terrain'?'<span style="background:#1565c0;color:#fff;border-radius:4px;padding:1px 6px;font-size:10px;font-weight:700;margin-right:4px">📲 TERRAIN</span>':'';
     const exp=f(a,'Expire_Le')?` · affiché jusqu'au ${_annDate(f(a,'Expire_Le'))}`:'';
-    const mag=f(a,'Expire_Le')&&(annEstCote(a)||f(a,'Destinataires')==='Tous'||f(a,'Source')==='Magasin')?' · 📱 visible au magasin':'';
+    const mag=annEstCote(a)&&f(a,'Destinataires')==='Vendeurs'?' · 🔒 vendeurs seulement (demande terrain pas encore transmise au magasin)':f(a,'Expire_Le')&&(annEstCote(a)||f(a,'Destinataires')==='Tous'||f(a,'Source')==='Magasin')?' · 📱 visible au magasin':'';
     return `<div style="font-size:11px;opacity:.85;margin-top:3px">${src}— ${_annEsc(f(a,'Auteur')||'—')}, ${fmtDate(f(a,'Created'))}${exp}${mag}</div>`;
   };
   const btns=(a,col,cote)=>`<button onclick="modifierAnnonce(${a.ID})" title="Modifier" style="background:none;border:none;color:${col};cursor:pointer;font-size:13px;padding:2px 4px;flex-shrink:0">✏️</button>
@@ -2356,7 +2357,7 @@ async function loadAll(){
     // Debug: log first suivi item to help identify field names
 
     _lastLoad=Date.now();updateTimer();
-    buildFilters();renderAll();updateBadges();buildSGVendeurs();renderAnnonces();annVerifierColonnes();
+    buildFilters();renderAll();updateBadges();buildSGVendeurs();renderAnnonces();annVerifierColonnes();dtCharger();
     saveCache();hideOfflineBanner();
     showRappelFacturation(); // une seule fois par session
     initSortableHeaders();
@@ -18763,5 +18764,194 @@ init();
   </div>
 </div>
 
+<script>
+// ═══════════════════════════════════════════════════════════════════
+// DEMANDES TERRAIN (déc. 2026) — demandes faites depuis terrain.html (Fabrice hors du bureau)
+// Liste Demandes_Terrain (site BondeCommande). Statuts : Nouvelle → Prise en charge → Transmise → Prête → Clôturée
+// (ou Refusée / Annulée). Un vendeur prend la demande puis la transmet au magasin :
+//  • Mise de côté : les annonces « Mise de côté » existent dès la création (Destinataires = Vendeurs) → passées à « Tous »
+//    (visibles au portail Scan, alerte au scan pour un autre client, libération auto à la livraison) ;
+//  • Préparation : session « Préparation matériel » PREP-… (BL en attente du Scan) → « À affecter » une fois terminée ;
+//  • Devis express : à ressaisir dans Image, puis n° du devis Image noté.
+// Mails : le flux DT_Notifications envoie Resume_Notif à Notif_Dest quand Notif = « À envoyer ».
+// ═══════════════════════════════════════════════════════════════════
+const DT_L='Demandes_Terrain',DT_ACTIFS=['Nouvelle','Prise en charge','Transmise','Prête'];
+let DT_ERR='',DT_REPLIE=false;
+const dtEsc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function dtLignes(d){try{const x=JSON.parse(d.Lignes_JSON||'[]');return Array.isArray(x)?x:[];}catch(e){return [];}}
+function dtMoi(){return (typeof annMoi==='function'&&annMoi())||vendeurConnecte()||sessionStorage.getItem('user_name')||'';}
+const dtJour=iso=>iso?String(iso).slice(0,10):'';
+const dtJJMM=iso=>{const k=dtJour(iso&&String(iso).length>10?new Date(Date.parse(iso)+4*3600e3).toISOString():iso);return k?`${k.slice(8,10)}/${k.slice(5,7)}`:'';};
+function dtAge(iso){const t=Date.parse(iso);if(isNaN(t))return '';const m=Math.round((Date.now()-t)/60000);return m<60?m+' min':m<1440?Math.round(m/60)+' h':Math.round(m/1440)+' j';}
+async function dtCharger(){
+  try{DATA.dt=await spFetch('sites/BondeCommande',DT_L,'$select=*&$orderby=ID desc&$top=300');DT_ERR='';}
+  catch(e){DATA.dt=[];DT_ERR=/404|does not exist|n'existe|introuvable/i.test(e.message)?'absente':e.message;}
+  try{await dtRapprocher();}catch(e){console.warn('[Demandes terrain] rapprochement',e.message);}
+  renderTerrain();
+}
+// Statuts suivis automatiquement à partir des sessions magasin et des annonces
+async function dtRapprocher(){
+  for(const d of (DATA.dt||[]).filter(x=>['Transmise','Prête'].includes(x.Statut))){
+    let maj=null;
+    if(d.Type_Demande==='Préparation'&&d.ID_Session){
+      const s=(DATA.sessionsScan||[]).find(x=>x.ID===+d.ID_Session);
+      if(!s)continue;
+      const num=String(f(s,'Numero_BL')||''),st=_normTxt(f(s,'Statut')||'');
+      if(!num.startsWith('PREP-'))maj={Statut:'Clôturée',BC_Lie:d.BC_Lie||null,Commentaire:((d.Commentaire||'')+`\n[Affectée au BL ${num}]`).trim()};
+      else if(d.Statut==='Transmise'&&/termin|ecart|contr/.test(st))maj={Statut:'Prête',...dtNotifDemandeur(d,`✅ Préparation ${d.Title} prête — ${d.Client||''}`,
+        `<p>La préparation <b>${dtEsc(d.Title)}</b> pour <b>${dtEsc(d.Client||'')}</b> est <b>prête au magasin</b> (${dtEsc(num)}).</p><p>Le vendeur ${dtEsc(d.Vendeur_Charge||'')} l'affectera au BL quand le client viendra.</p>`)};
+    }else if(d.Type_Demande==='Mise de côté'){
+      const ids=String(d.Annonce_IDs||'').split(';').map(Number).filter(Boolean);
+      const A=ids.map(id=>(DATA.annonces||[]).find(a=>a.ID===id)).filter(Boolean);
+      if(ids.length&&A.length===ids.length&&A.every(annExpiree))maj={Statut:'Clôturée'};
+    }
+    if(maj){try{await spPatch('sites/BondeCommande',DT_L,d.ID,maj);Object.assign(d,maj);}catch(e){console.warn('[Demandes terrain]',d.Title,e.message);}}
+  }
+}
+function dtNotifDemandeur(d,objet,html){
+  if(!d.Demandeur_Email)return {};
+  return {Notif:'À envoyer',Notif_Dest:d.Demandeur_Email,Notif_Objet:String(objet).slice(0,250),Resume_Notif:html};
+}
+function renderTerrain(){
+  const host=document.getElementById('terrain-bandeau');if(!host)return;
+  if(DT_ERR==='absente'){host.innerHTML='';return;}
+  if(DT_ERR){host.innerHTML=`<div style="font-size:12px;color:var(--red);margin-bottom:8px">📲 Demandes terrain indisponibles : ${dtEsc(DT_ERR)}</div>`;return;}
+  const L=(DATA.dt||[]).filter(d=>DT_ACTIFS.includes(d.Statut||'Nouvelle')).sort((a,b)=>(a.Statut==='Nouvelle'?0:1)-(b.Statut==='Nouvelle'?0:1)||a.ID-b.ID);
+  const badge=document.getElementById('dt-badge-nb');
+  if(!L.length){host.innerHTML='';return;}
+  const nNouv=L.filter(d=>(d.Statut||'Nouvelle')==='Nouvelle').length;
+  host.innerHTML=`<div style="background:#fff;border:1.5px solid var(--border);border-radius:var(--radius);padding:10px 12px;margin-bottom:10px">
+    <div style="display:flex;align-items:center;gap:10px;cursor:pointer" onclick="DT_REPLIE=!DT_REPLIE;renderTerrain()">
+      <span style="font-size:18px">📲</span><strong style="color:var(--navy);font-size:14px">Demandes terrain</strong>
+      ${nNouv?`<span style="background:#1565c0;color:#fff;border-radius:999px;padding:1px 9px;font-size:11.5px;font-weight:800">${nNouv} à prendre</span>`:''}
+      <span style="font-size:12px;color:var(--text-muted)">${L.length} en cours · faites depuis le téléphone (stock terrain)</span>
+      <span style="margin-left:auto;color:var(--text-muted)">${DT_REPLIE?'▸':'▾'}</span></div>
+    ${DT_REPLIE?'':`<div style="margin-top:8px">${L.map(dtCarte).join('')}</div>`}</div>`;
+}
+function dtCarte(d){
+  const st=d.Statut||'Nouvelle',ty=d.Type_Demande||'';
+  const coul=st==='Nouvelle'?{bg:'#e3f2fd',bd:'#1565c0',tx:'#0d3c74'}:st==='Prête'?{bg:'var(--green-light)',bd:'var(--green)',tx:'#1b5e20'}:ty==='Préparation'?{bg:'var(--teal-light)',bd:'var(--teal)',tx:'#00545c'}:ty==='Devis express'?{bg:'#f1f8e9',bd:'#558b2f',tx:'#33691e'}:{bg:'#fef2f2',bd:'#dc2626',tx:'#7f1d1d'};
+  const ico=ty==='Préparation'?'🛠️':ty==='Devis express'?'📄':'📦';
+  const lig=dtLignes(d).map(l=>{const s=typeof _annStock==='function'?_annStock(l.ref):null;const manque=l.dispo!=null&&+l.qte>Math.max(0,+l.dispo);
+    return `<span style="display:inline-block;background:#fff;border:1px solid ${coul.bd}33;border-radius:5px;padding:1px 7px;margin:2px 4px 2px 0;font-size:12px"><b style="font-family:var(--font-mono)">${dtEsc(l.ref)}</b> × <b>${dtEsc(l.qte)}</b> <span style="color:var(--text-muted)">${dtEsc(String(l.des||'').slice(0,40))}${s!=null?` · stock ${s}`:''}${l.puTTC?` · ${Number(l.puTTC).toFixed(2).replace('.',',')} € TTC`:''}</span>${manque?' <b style="color:var(--red)">⚠ manque</b>':''}</span>`;}).join('');
+  const quand=d.Date_Souhaitee?`pour le <b>${dtJJMM(d.Date_Souhaitee)}</b>${d.Mode?' · '+dtEsc(d.Mode):''}`:'';
+  const etat=st==='Nouvelle'?'<b>À prendre en charge</b>':st==='Prise en charge'?`Pris par <b>${dtEsc(d.Vendeur_Charge||'?')}</b>${ty==='Devis express'?' — à ressaisir dans Image':' — à transmettre au magasin'}`
+    :st==='Transmise'?(ty==='Préparation'?`Au magasin (préparation ${dtEsc(((DATA.sessionsScan||[]).find(s=>s.ID===+d.ID_Session)||{}).Numero_BL||'')})`:'Visible au magasin')+` · ${dtEsc(d.Vendeur_Charge||'')}`
+    :st==='Prête'?`<b>Prête au magasin</b> — à affecter au BL quand le client vient (Livraison Magasin › À affecter)`:dtEsc(st);
+  const B=(lbl,fn,cls='navy')=>`<button class="btn ${cls}" style="height:28px;font-size:12px;white-space:nowrap" onclick="${fn}">${lbl}</button>`;
+  let bt='';
+  if(st==='Nouvelle')bt=B('✋ Je prends',`dtPrendre(${d.ID})`)+B('✕ Refuser',`dtRefuser(${d.ID})`,'');
+  else if(st==='Prise en charge')bt=(ty==='Devis express'?B('✅ Ressaisi dans Image',`dtDevisImage(${d.ID})`)+B('📄 PDF',`dtPdf(${d.ID})`,''):B('📲 Transmettre au magasin',`dtTransmettre(${d.ID})`))+B('✕ Refuser',`dtRefuser(${d.ID})`,'');
+  else if(st==='Transmise'||st==='Prête')bt=B('✓ Clôturer',`dtCloturer(${d.ID})`,'');
+  return `<div style="display:flex;gap:10px;align-items:flex-start;background:${coul.bg};border:1.5px solid ${coul.bd};border-left:6px solid ${coul.bd};border-radius:var(--radius-sm);padding:9px 12px;margin-bottom:6px">
+    <span style="font-size:17px">${ico}</span>
+    <div style="flex:1;font-size:13px;color:${coul.tx};line-height:1.45">
+      <div><b style="font-family:var(--font-mono)">${dtEsc(d.Title)}</b> · <b>${dtEsc(ty)}</b> · <b>${dtEsc(d.Client||'?')}</b>${d.Chantier?' · '+dtEsc(d.Chantier):''} ${quand?'· '+quand:''}
+        <span style="font-size:11.5px;opacity:.8"> — demandé par ${dtEsc(d.Demandeur||'?')}, il y a ${dtAge(d.Created)}</span></div>
+      <div style="margin-top:3px">${lig}</div>
+      ${d.Commentaire?`<div style="font-style:italic;margin-top:2px">${dtEsc(d.Commentaire)}</div>`:''}
+      <div style="margin-top:3px;font-size:12px">${etat}</div>
+    </div><div style="display:flex;flex-direction:column;gap:5px">${bt}</div></div>`;
+}
+// Relit la demande dans SharePoint avant d'écrire (deux vendeurs peuvent cliquer en même temps)
+async function dtRelire(id){
+  const r=await fetch(`${C.spRoot}/sites/BondeCommande/_api/web/lists/getbytitle('${DT_L}')/items(${id})?$select=*`,{headers:{'Authorization':`Bearer ${getToken()}`,'Accept':'application/json;odata=nometadata'}});
+  if(!r.ok)throw new Error('Lecture de la demande : HTTP '+r.status);
+  const x=await r.json();const d=(DATA.dt||[]).find(y=>y.ID===id);if(d)Object.assign(d,x);return d||x;
+}
+async function dtPrendre(id){
+  try{
+    const d=await dtRelire(id);
+    if((d.Statut||'Nouvelle')!=='Nouvelle'){toast(`Déjà prise en charge par ${d.Vendeur_Charge||'un collègue'}.`,'ko');renderTerrain();return;}
+    const b={Statut:'Prise en charge',Vendeur_Charge:dtMoi(),Date_Prise:new Date().toISOString()};
+    await spPatch('sites/BondeCommande',DT_L,id,b);Object.assign(d,b);renderTerrain();
+    toast(`✋ ${d.Title} : tu l'as prise en charge.`);
+  }catch(e){toast('🔴 '+e.message,'ko');}
+}
+function dtPrepRef(){
+  const n=new Date(),p=x=>String(x).padStart(2,'0');
+  let ref=`PREP-${n.getFullYear()}${p(n.getMonth()+1)}${p(n.getDate())}-${p(n.getHours())}${p(n.getMinutes())}`;
+  const pris=new Set((DATA.sessionsScan||[]).map(s=>String(f(s,'Numero_BL')||'')));
+  let k=2,r=ref;while(pris.has(r))r=`${ref}-${k++}`;return r;
+}
+async function dtTransmettre(id){
+  let d;try{d=await dtRelire(id);}catch(e){toast('🔴 '+e.message,'ko');return;}
+  if(d.Statut!=='Prise en charge'){toast('Cette demande a déjà avancé : actualise.','ko');renderTerrain();return;}
+  const L=dtLignes(d);
+  if(d.Type_Demande==='Mise de côté'){
+    const ids=String(d.Annonce_IDs||'').split(';').map(Number).filter(Boolean);
+    if(!await showConfirm(`📲 Transmettre ${d.Title} au magasin ?`,`La mise de côté pour <strong>${dtEsc(d.Client)}</strong> (${L.map(l=>dtEsc(l.ref)+' × '+dtEsc(l.qte)).join(', ')}) s'affiche dans « Messages du bureau » du portail Scan.`,'📲 Transmettre','submit'))return;
+    try{
+      for(const aid of ids){await spPatch('sites/BondeCommande','Annonces',aid,{Destinataires:'Tous'});const a=(DATA.annonces||[]).find(x=>x.ID===aid);if(a)a.Destinataires='Tous';}
+      const b={Statut:'Transmise',Date_Transmission:new Date().toISOString()};await spPatch('sites/BondeCommande',DT_L,id,b);Object.assign(d,b);
+      renderTerrain();renderAnnonces();toast(`📲 ${d.Title} transmise au magasin.`);
+    }catch(e){toast('🔴 '+e.message,'ko');}
+    return;
+  }
+  if(d.Type_Demande!=='Préparation')return;
+  const ref=dtPrepRef();
+  if(!await showConfirm(`📲 Envoyer la préparation au magasin ?`,`Une préparation <strong>${ref}</strong> pour <strong>${dtEsc(d.Client)}</strong>${d.Date_Souhaitee?' (pour le '+dtJJMM(d.Date_Souhaitee)+')':''} arrive dans « BL en attente » du portail Scan :<br>${L.map(l=>`• ${dtEsc(l.ref)} × ${dtEsc(l.qte)} ${dtEsc(l.des||'')}`).join('<br>')}<br><br>Une fois préparée, elle passe dans « À affecter » : tu l'affectes au BL quand le client vient.`,'📲 Envoyer au magasin','submit'))return;
+  try{
+    const body={Title:`${ref} - ${d.Client||''}`.trim(),Type_Operation:'Préparation matériel',Numero_BL:ref,Client:d.Client||'',Vendeur_Emetteur:vendeurConnecte()||d.Vendeur_Charge||'',
+      Date_Emission:new Date().toISOString().slice(0,10)+'T12:00:00Z',Statut:'BL Émis',Date_Livraison_Prevue:d.Date_Souhaitee||null};
+    if(SESS_COLS_OPT.Contact_Client)body.Contact_Client=`${d.Demandeur||''} — demande ${d.Title}${d.Date_Souhaitee?', pour le '+dtJJMM(d.Date_Souhaitee):''}${d.Mode&&d.Mode!=='Enlèvement au magasin'?' ('+d.Mode+')':''}`.slice(0,255);
+    const c=await spPost('sites/BondeCommande','Sessions_Scan',body);
+    const sess={...body,ID:c.ID??c.Id,Created:new Date().toISOString()};
+    if(!sess.ID)throw new Error('Session magasin non créée.');
+    DATA.sessionsScan=[sess,...(DATA.sessionsScan||[])];
+    for(const l of L)await syncLigneToScan(sess,l.ref,l.des||l.ref,+l.qte,0);
+    const b={Statut:'Transmise',Date_Transmission:new Date().toISOString(),ID_Session:sess.ID};
+    await spPatch('sites/BondeCommande',DT_L,id,b);Object.assign(d,b);
+    renderTerrain();if(typeof renderPreparations==='function')try{renderPreparations();updateBadges();}catch(e){}
+    toast(`📲 ${d.Title} envoyée au magasin (${ref}).`);
+  }catch(e){toast('🔴 '+e.message,'ko');}
+}
+// Petite fenêtre de saisie (motif, n° de devis)
+function dtSaisie(titre,texte,label,placeholder,obligatoire){
+  return new Promise(res=>{
+    const ov=document.createElement('div');ov.style.cssText='position:fixed;inset:0;z-index:3000;background:rgba(10,31,61,.45);display:flex;align-items:center;justify-content:center;padding:16px';
+    ov.innerHTML=`<div style="background:#fff;border-radius:12px;max-width:460px;width:100%;padding:18px 20px;box-shadow:0 20px 60px rgba(0,0,0,.3)">
+      <div style="font-size:15px;font-weight:800;color:var(--navy)">${titre}</div><div style="font-size:12.5px;color:var(--text-secondary);margin:6px 0 10px;line-height:1.45">${texte}</div>
+      <label style="display:block;font-size:12px;font-weight:700;color:var(--text-muted);margin-bottom:4px">${label}</label>
+      <input id="dt-in" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--border);border-radius:6px;font-size:13px" placeholder="${placeholder||''}">
+      <div id="dt-err" style="color:var(--red);font-size:12px;margin-top:5px"></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px"><button class="btn" id="dt-no" style="height:32px">Annuler</button><button class="btn navy" id="dt-ok" style="height:32px">Valider</button></div></div>`;
+    document.body.appendChild(ov);const inp=ov.querySelector('#dt-in');setTimeout(()=>inp.focus(),50);
+    const fin=v=>{ov.remove();res(v);};
+    ov.querySelector('#dt-no').onclick=()=>fin(null);
+    const ok=()=>{const v=inp.value.trim();if(obligatoire&&!v){ov.querySelector('#dt-err').textContent='Obligatoire.';return;}fin(v);};
+    ov.querySelector('#dt-ok').onclick=ok;inp.addEventListener('keydown',e=>{if(e.key==='Enter')ok();});
+  });
+}
+async function dtRefuser(id){
+  const d=(DATA.dt||[]).find(x=>x.ID===id);if(!d)return;
+  const m=await dtSaisie(`✕ Refuser ${dtEsc(d.Title)}`,`Le demandeur (${dtEsc(d.Demandeur||'')}) reçoit le motif par mail.${d.Type_Demande==='Mise de côté'?' Les articles ne sont plus réservés.':''}`,'Motif','Ex. stock réel insuffisant, article déjà vendu…',true);
+  if(!m)return;
+  try{
+    const hier=_annDans(-1)+'T12:00:00Z';
+    for(const aid of String(d.Annonce_IDs||'').split(';').map(Number).filter(Boolean)){await spPatch('sites/BondeCommande','Annonces',aid,{Expire_Le:hier});const a=(DATA.annonces||[]).find(x=>x.ID===aid);if(a)a.Expire_Le=hier;}
+    const b={Statut:'Refusée',Motif_Refus:m.slice(0,255),Vendeur_Charge:d.Vendeur_Charge||dtMoi(),...dtNotifDemandeur(d,`✕ Demande ${d.Title} refusée — ${d.Client||''}`,`<p>Ta demande <b>${dtEsc(d.Title)}</b> (${dtEsc(d.Type_Demande)}, ${dtEsc(d.Client||'')}) a été <b>refusée</b> par ${dtEsc(dtMoi())}.</p><p>Motif : <b>${dtEsc(m)}</b></p>`)};
+    await spPatch('sites/BondeCommande',DT_L,id,b);Object.assign(d,b);renderTerrain();renderAnnonces();toast(`${d.Title} refusée.`);
+  }catch(e){toast('🔴 '+e.message,'ko');}
+}
+async function dtDevisImage(id){
+  const d=(DATA.dt||[]).find(x=>x.ID===id);if(!d)return;
+  const n=await dtSaisie(`✅ Devis ${dtEsc(d.Title)} ressaisi dans Image`,`Indique le n° du devis Image pour <b>${dtEsc(d.Client||'')}</b>. Le devis express est alors clôturé.`,'N° du devis Image','Ex. 717790',true);
+  if(!n)return;
+  try{const b={Statut:'Clôturée',Devis_Lie:n.slice(0,255)};await spPatch('sites/BondeCommande',DT_L,id,b);Object.assign(d,b);renderTerrain();toast(`✅ ${d.Title} → devis Image ${n}`);}
+  catch(e){toast('🔴 '+e.message,'ko');}
+}
+async function dtCloturer(id){
+  const d=(DATA.dt||[]).find(x=>x.ID===id);if(!d)return;
+  if(!await showConfirm(`Clôturer ${d.Title} ?`,`La demande disparaît du bloc. ${d.Type_Demande==='Mise de côté'?'Les mises de côté restent affichées jusqu’à leur date de fin ou leur libération.':''}`,'Clôturer','submit'))return;
+  try{await spPatch('sites/BondeCommande',DT_L,id,{Statut:'Clôturée'});d.Statut='Clôturée';renderTerrain();}catch(e){toast('🔴 '+e.message,'ko');}
+}
+async function dtPdf(id){
+  try{const a=await getAttachments('sites/BondeCommande',DT_L,id);const p=(a||[]).find(x=>/\.pdf$/i.test(x.FileName||''));
+    if(!p){toast('Aucun PDF joint à cette demande.','ko');return;}
+    window.open(C.spRoot+encodeURI(p.ServerRelativeUrl),'_blank');}
+  catch(e){toast('🔴 '+e.message,'ko');}
+}
+</script>
 </body>
 </html>
