@@ -5119,19 +5119,25 @@ function arcAnalyse(pages,c){
     const m=reste.match(RX_NUM);if(m&&cmdNum(m[1])!==notre){r.numArc=m[1].trim();const d=arcDate(reste);if(d)r.dateArc=d;break;}
     for(const t of txt.slice(i+1,i+3)){const m2=t.match(/^([A-Z]{0,5}-?\d{4,}[A-Z0-9\-\/]*)$/i)||t.match(/^(?:n°|no)\s*:?\s*([A-Z0-9\-\/]{4,})/i);if(m2){r.numArc=m2[1];break;}}
   }
+  // « N° document: 480215188 » (DYKA) quand le titre n'est pas « Confirmation de commande »
+  if(!r.numArc){for(const t of txt.slice(0,30)){const m=t.match(/^(?:n°|no|num[ée]ro)\s*(?:de\s+)?(?:document|confirmation|arc|a\.?r\.?)\s*:?\s*([A-Z]{0,4}\d{5,}[A-Z0-9\-\/]*)/i);if(m&&cmdNum(m[1])!==notre){r.numArc=m[1];break;}}}
   if(!r.dateArc){for(const t of txt.slice(0,25)){if(/^date\b/i.test(t)&&!/livr|factur|command/i.test(t)){const d=arcDate(t);if(d){r.dateArc=d;break;}}}}
   // « Figueras le 25/11/26 » en tête de document
   if(!r.dateArc){for(const t of txt.slice(0,12)){const m=t.match(/\ble\s+(\d{1,2}[\/.]\d{1,2}[\/.]\d{2,4})/i);if(m){const d=arcDate(m[1]);if(d){r.dateArc=d;break;}}}}
   // date de livraison / dispo annoncée
   const RX_LIV=/livraison|livrable|dispo|exp[ée]di|d[ée]part|enl[eè]vement|chargement|mise [àa] disposition/i;
   const cand=txt.map(t=>({t,d:RX_LIV.test(t)&&!/factur|paiement|[ée]ch[ée]ance/i.test(t)?arcDate(t):''})).filter(x=>x.d);
-  const pref=cand.find(x=>/accept|confirm|pr[ée]vision|pr[ée]vu|annonc/i.test(x.t))||cand[0];if(pref)r.dispo=pref.d;
+  const prev=txt.filter(t=>/pr[ée]vision le|pr[ée]vue? le|date pr[ée]vue/i.test(t)).map(arcDate).filter(Boolean).sort();
+  if(prev.length)r.dispo=prev[prev.length-1];
+  const pref=prev.length?null:cand.find(x=>/accept|confirm|pr[ée]vision|pr[ée]vu|annonc/i.test(x.t))||cand[0];if(pref)r.dispo=pref.d;
   // colonne « Délai » du tableau des articles (CAHORS…) : la date la plus tardive des lignes sous l'en-tête
 
   // total HT
   const RX_TOT=[/H\.?\s?T\.?\s*Total|Total\s*H\.?\s?T/i,/Montant\s*H\.?\s?T|Net\s*H\.?\s?T|Total\s*net|H\.?\s?T\.?\s*\(?\s*hors/i];
   for(const rx of RX_TOT){if(r.totalHT!=null)break;for(let i=0;i<rows.length;i++){if(!rx.test(txt[i])||/T\.?T\.?C|T\.?V\.?A/i.test(txt[i]))continue;
     const ns=rows[i].items.map(it=>arcNum(it.s)).filter(n=>n!=null);if(ns.length){r.totalHT=ns[ns.length-1];break;}}}
+  if(r.totalHT==null){for(let i=0;i<rows.length-1;i++){if(!/total\s*hors\s*t\.?v\.?a|total\s*h\.?t\b/i.test(txt[i]))continue;
+    if(rows[i].items.some(it=>arcNum(it.s)!=null))continue;const n=rows[i+1].items.map(it=>arcNum(it.s)).find(v=>v>0);if(n!=null){r.totalHT=n;break;}}}
   // lignes : chaque ligne du BC cherchée par sa réf. fournisseur (puis réf. Réseaux Plus)
   const pris=new Set();
   const lireLigne=(row,refs)=>{
@@ -5210,8 +5216,10 @@ function arcAnalyse(pages,c){
   // lignes de l'ARC absentes du BC (ex. palettes consignées, frais)
   rows.forEach((row,i)=>{
     if(pris.has(i)||!row.items.length)return;
+    // « 30 20500549 TRANSPORT EXPORT » lu en un seul bloc : on sépare position, référence et désignation
+    {const f=String(row.items[0].s).trim().split(/\s+/);if(f.length>2&&/^\d{1,3}$/.test(f[0])&&/\d/.test(f[1])){row={...row,items:[{...row.items[0],s:f[0]},{...row.items[0],s:f[1]},{...row.items[0],s:f.slice(2).join(' ')},...row.items.slice(1)]};}}
     // première colonne = n° de position (10, 20…) : la référence est juste après
-    const pos=/^\d{1,3}$/.test(row.items[0].s)&&row.items[1]&&/[A-Z]/i.test(row.items[1].s);
+    const pos=/^\d{1,3}$/.test(row.items[0].s)&&row.items[1]&&(/[A-Z]/i.test(row.items[1].s)||(/^\d{5,}$/.test(row.items[1].s)&&row.items[2]&&/[A-Z]{3,}/i.test(row.items[2].s)));
     // « EIE / VFR20 » (marque / référence) : la référence est après la barre
     const sl=pos&&row.items[2]&&row.items[2].s==='/'&&row.items[3]?3:-1;
     const t0=sl>0?row.items[3].s:pos?row.items[1].s.replace(/^\*/,''):row.items[0].s;
@@ -5219,7 +5227,7 @@ function arcAnalyse(pages,c){
     const estDate=x=>/^\d{1,2}[.\/-]\d{1,2}[.\/-]\d{2,4}$/.test(x);
     const dec=row.items.filter(it=>/\d,\d{2}/.test(it.s)&&!estDate(it.s)&&arcNum(it.s)!=null);
     // ARC sans colonne montant (DIEHL : quantité + prix unitaire seulement) : 1 prix + 1 quantité entière suffisent
-    const qEnt=row.items.slice(pos?2:1).filter(it=>/^\d{1,6}$/.test(it.s)).map(it=>+it.s);
+    const qEnt=row.items.slice(pos?2:1).filter(it=>/^\d{1,6}(\s+[A-Z]{1,3})?$/i.test(it.s)).map(it=>parseInt(it.s,10));
     if(dec.length<2&&!(dec.length===1&&qEnt.length&&/\d/.test(t0)))return;
     if(!row.items.some(it=>arcNum(it.s)==null&&/[a-zA-Z]{3,}/.test(it.s)))return;
     if(RX_TOT.some(rx=>rx.test(txt[i]))||/T\.?V\.?A|T\.?T\.?C|base/i.test(txt[i]))return;
