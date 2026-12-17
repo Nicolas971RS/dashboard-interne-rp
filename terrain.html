@@ -30,6 +30,7 @@ button,input,select,textarea{font-family:inherit;font-size:16px}
 #top{position:sticky;top:0;z-index:20;background:var(--navy);color:#fff;padding:10px 12px calc(8px) 12px;padding-top:calc(10px + env(safe-area-inset-top))}
 #top .l1{display:flex;align-items:center;gap:8px}
 #top .t{font-weight:800;font-size:16px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#top .logo{height:34px;width:auto;background:#fff;border-radius:7px;padding:3px 6px;flex:none}
 #top .u{font-size:12px;color:rgba(255,255,255,.65)}
 .pill{display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:3px 9px;font-size:12px;font-weight:700;white-space:nowrap}
 .p-ok{background:var(--green-light);color:var(--green)}.p-wa{background:var(--amber-light);color:var(--amber)}.p-ko{background:var(--red-light);color:var(--red)}.p-in{background:var(--blue-light);color:var(--blue)}.p-gr{background:#eceff1;color:var(--grey)}
@@ -124,7 +125,8 @@ label.lb{display:block;font-size:12.5px;font-weight:700;color:var(--text2);margi
 <div id="app" class="hidden">
   <div id="top">
     <div class="l1">
-      <div class="t">📦 Stock terrain <span class="u" id="who"></span></div>
+      <img class="logo" id="topLogo" alt="Réseaux Plus">
+      <div class="t">Stock terrain <span class="u" id="who"></span></div>
       <button class="icbtn" onclick="rafraichir(true)" title="Recharger">⟳</button>
       <button class="icbtn" onclick="menu()" title="Plus">⋯</button>
     </div>
@@ -284,9 +286,13 @@ function jourFerme(k){const j=new Date(k+'T12:00:00Z').getUTCDay();return j===0|
 function prochainNumero(prefixe,titres){let max=0;for(const t of titres){const m=new RegExp('^'+prefixe.replace(/[-]/g,'\\-')+'-(\\d+)$').exec(String(t||'').trim());if(m)max=Math.max(max,+m[1]);}return `${prefixe}-${max+1}`;}
 const prefixeJour=(p,k)=>p+'-'+k.slice(2).replace(/-/g,'');
 // Prix : revient TTC déduit du PV TTC 4 (Fabrice vend en général à 1,25–1,30 × le revient TTC ; PV 4 = revient × coefficient de référence)
-function revientTTC(a,coefRef){const p=a&&a.pv&&a.pv[4];return p&&p.ttc>0?p.ttc/coefRef:null;}
+// Revient : PRMP de la Query 19 (= « Rev. H.T. » de la fiche article Image, vérifié par Nickos le 17/12) ;
+// à défaut seulement, estimé depuis le PV 4 HT ÷ coefficient de référence.
+function revient(a,coefRef){if(a&&a.prmp>0)return {v:a.prmp,src:'prmp'};const p=a&&a.pv&&a.pv[4];return p&&p.ht>0?{v:p.ht/coefRef,src:'pv4'}:null;}
+// Prix d'une ligne en HT (les anciennes demandes du 17/12 avaient un prix TTC)
+function puHT(l,tvaPc){if(+l.puHT>0)return +l.puHT;if(+l.puTTC>0)return Math.round(l.puTTC/(1+(tvaPc??8.5)/100)*100)/100;return null;}
 const arr2=v=>Math.round(v*100)/100;
-function totauxDevis(lignes,tvaPc){let ht=0;for(const l of lignes){const pu=+l.puTTC||0;ht+=arr2(pu/(1+tvaPc/100))*(+l.qte||0);}ht=arr2(ht);const tva=arr2(ht*tvaPc/100);return {ht,tva,ttc:arr2(ht+tva)};}
+function totauxDevis(lignes,tvaPc){let ht=0;for(const l of lignes){const pu=puHT(l,tvaPc)||0;ht+=arr2(pu)*(+l.qte||0);}ht=arr2(ht);const tva=arr2(ht*tvaPc/100);return {ht,tva,ttc:arr2(ht+tva)};}
 // TER-PURE-FIN
 
 // ═══ AUTHENTIFICATION (PKCE, jeton gardé sur le téléphone pour ne pas se reconnecter à chaque ouverture) ═══
@@ -499,6 +505,14 @@ async function chargerFond(){
     const ids=new Set(S.cmd.map(c=>c.ID));
     S.lcmd=(await spAll(C.bc,'Lignes_Commande_Frs',['ID','Title','ID_Commande_Frs','N_Commande','Ref_2','Designation','Quantite','Qte_Livree_Avant'],{filtre:S.cmd.length?`ID_Commande_Frs ge ${Math.min(...ids)}`:'ID lt 0'})).filter(l=>ids.has(+l.ID_Commande_Frs));
     S.frs=await spAll(C.bc,'Fournisseurs',['ID','Title','Code_Image','Alias','Actif']);
+    // Dossiers d'arrivage (conteneurs) rattachés aux BC : date d'arrivée prévue, ou arrivé mais BC pas encore soldé
+    try{
+      const la=(await spAll(C.bc,'Lignes_Arrivage',['ID','ID_Arrivage','ID_Commande_Frs'],{essentiels:['ID','ID_Arrivage']})).filter(l=>ids.has(+l.ID_Commande_Frs));
+      const arrIds=new Set(la.map(l=>+l.ID_Arrivage));
+      const arr=arrIds.size?(await spAll(C.bc,'Arrivages',['ID','Title','N_Dossier','Conteneur','ETA_Port','Date_Entrepot_Prevue','Date_Entrepot','Statut'])).filter(a=>arrIds.has(a.ID)):[];
+      const A=new Map(arr.map(a=>[a.ID,a]));S.arrDeBC=new Map();
+      for(const l of la){const a=A.get(+l.ID_Arrivage);if(a)S.arrDeBC.set(+l.ID_Commande_Frs,a);}
+    }catch(e){console.warn('[Arrivages]',e.message);}
   }catch(e){console.warn('[Commandes]',e.message);}})();
   await Promise.all([R,A]);
   if($('sheet').classList.contains('hidden')===false&&FICHE)ouvrirFiche(FICHE,true);
@@ -554,7 +568,9 @@ function commandesFrs(a){
   const R=normRef(a.code),A=normRef(a.autre);const C0=new Map(S.cmd.map(c=>[c.ID,c]));
   const out=[];for(const l of S.lcmd){const r2=normRef(l.Ref_2),r1=normRef(l.Title);if(r2!==R&&r1!==R&&!(A&&(r1===A)))continue;
     const c=C0.get(+l.ID_Commande_Frs);if(!c)continue;const q=(+l.Quantite||0)-(+l.Qte_Livree_Avant||0);if(q<=0)continue;
-    out.push({bc:c.Title,frs:c.Fournisseur,q,eta:dkeySP(c.Date_Dispo_Prevue),statut:c.Statut||''});}
+    const ar=S.arrDeBC&&S.arrDeBC.get(c.ID);
+    out.push({bc:c.Title,frs:c.Fournisseur,q,eta:dkeySP(c.Date_Dispo_Prevue)||(ar?dkeySP(ar.Date_Entrepot_Prevue||ar.ETA_Port):''),statut:c.Statut||'',
+      arrive:ar&&ar.Date_Entrepot?dkeySP(ar.Date_Entrepot):'',dossier:ar?(ar.Conteneur||ar.N_Dossier||ar.Title||''):''});}
   return out;
 }
 const clsDispo=(d,stock)=>d==null?'p-gr':d<=0?'p-ko':(stock>0&&d<Math.max(2,stock*0.2))?'p-wa':'p-ok';
@@ -596,8 +612,9 @@ function ouvrirFiche(code,maj){
   const a=S.idx.get(normRef(code));if(!a)return;FICHE=code;
   const e=etatArticle(a);const priv=privilegie();
   const cls=clsDispo(e.dispo,a.stock);
-  const pv4=a.pv&&a.pv[4],rev=revientTTC(a,coefRef());
-  const coef0=FICHE_COEF||1.30;
+  const pv4=a.pv&&a.pv[4],R=revient(a,coefRef()),rev=R?R.v:null;
+  const coef0=FICHE_COEF;   // aucun coefficient choisi au départ : le prix proposé est le PV 4
+  const coefPV4=rev&&pv4?pv4.ht/rev:null;
   const enPanier=PAN.lignes.find(l=>normRef(l.ref)===normRef(a.code));
   const qte0=enPanier?enPanier.qte:1;
   let h=`<div class="hd"><div><h2 class="mono">${esc(a.code)}</h2><div class="sub">${esc(a.lib)}</div><div class="muted" style="font-size:12px;margin-top:3px">${[a.fam&&'Famille '+a.fam,a.frs&&'Frs '+a.frs,a.unite&&'Unité '+a.unite,a.autre&&'Autre réf. '+a.autre].filter(Boolean).map(esc).join(' · ')}</div></div><button class="x" onclick="fermerFiche()">✕</button></div>
@@ -621,32 +638,34 @@ function ouvrirFiche(code,maj){
     ralQ||(e.ral&&e.ral.vieux)?e.ral.det.slice(0,8).map(d=>`<div class="ln"><span>${esc(d.bc)}${d.client?' · '+esc(d.client):''} <span class="muted">${d.age!=null?d.age+' j':''}${d.anc?' (ancien)':''}</span></span><b>${fmtQ(d.ral)}</b></div>`).join('')+`<div class="note">Non déduit du dispo : ${fmtQ(ralQ)} à livrer sur des BC de moins de ${P('RAL_MAX_J')} jours. Vérifie avec le vendeur si besoin.</div>`
     :'<div class="muted" style="font-size:13px">Aucun reste à livrer.</div>')+`</div>`;
   h+=`<div class="sec"><h3>En commande fournisseur</h3>`+(a.cde?`<div class="ln"><span>Quantité en commande dans Image</span><b>${fmtQ(a.cde)}</b></div>`:'')
-    +(e.cmd.length?e.cmd.map(c=>`<div class="ln"><span>BC ${esc(c.bc)} · ${esc(c.frs||'')}${c.statut?' <span class="muted">· '+esc(c.statut)+'</span>':''}<br><span class="muted">${c.eta?'Dispo prévue '+esc(fmtD(c.eta)):'Date non connue'}</span></span><b>${fmtQ(c.q)}</b></div>`).join(''):(!a.cde?'<div class="muted" style="font-size:13px">Rien en commande.</div>':''))+`</div>`;
+    +(e.cmd.length?e.cmd.map(c=>`<div class="ln"><span>BC ${esc(c.bc)} · ${esc(c.frs||'')}${c.statut?' <span class="muted">· '+esc(c.statut)+'</span>':''}<br><span class="muted">${c.arrive?'Arrivé à l’entrepôt le '+esc(fmtD(c.arrive))+(c.dossier?' ('+esc(c.dossier)+')':'')+' — BC pas encore soldé':c.eta?'Arrivée prévue '+esc(fmtD(c.eta))+(c.dossier?' ('+esc(c.dossier)+')':''):'Date non connue'}</span></span><b>${fmtQ(c.q)}</b></div>`).join(''):(!a.cde?'<div class="muted" style="font-size:13px">Rien en commande.</div>':''))
+    +(()=>{const t=e.cmd.reduce((x,c)=>x+c.q,0);return e.cmd.length&&a.cde!=null&&Math.abs(t-a.cde)>1e-6?`<div class="warn">Image compte <b>${fmtQ(a.cde)}</b> en commande, les BC du Portail Achats <b>${fmtQ(t)}</b> : un BC est sans doute déjà reçu (ou soldé dans Image) mais pas encore soldé dans le Portail Achats. Fie-toi à Image.</div>`:'';})()+`</div>`;
   // Prix
   if(S.src==='q19'){
     if(pv4){
-      h+=`<div class="sec"><h3>Prix</h3><div class="prix"><div class="kpi"><i>PV 4 TTC</i><b>${fmtE(pv4.ttc)}</b></div><div class="kpi"><i>PV 4 HT</i><b>${fmtE(pv4.ht)}</b></div></div>`;
-      const autres=[1,2,3,5].filter(k=>a.pv[k]);if(autres.length)h+=`<div class="muted" style="font-size:12.5px;margin-top:6px">${autres.map(k=>`PV${k} ${fmtE(a.pv[k].ttc)}`).join(' · ')} (TTC)</div>`;
+      const T=1+tva()/100;
+      h+=`<div class="sec"><h3>Prix de vente</h3><div class="prix"><div class="kpi"><i>PV 4 HT</i><b>${fmtE(pv4.ht)}</b></div><div class="kpi"><i>Soit TTC (TVA ${fmtN(tva(),1)} %)</i><b>${fmtE(pv4.ht*T)}</b></div></div>`;
+      const autres=[1,2,3,5].filter(k=>a.pv[k]);if(autres.length)h+=`<div class="muted" style="font-size:12.5px;margin-top:6px">${autres.map(k=>`PV${k} ${fmtE(a.pv[k].ht)}`).join(' · ')} (HT)</div>`;
       if(priv&&rev){
         h+=`<div class="sec" style="margin-top:10px"><h3>Calcul sur le revient <span class="pill p-in">visible par toi seul</span></h3>
-          <div class="ln"><span>Revient TTC estimé (PV4 ÷ ${fmtN(coefRef(),2)})</span><b>${fmtE(rev)}</b></div>
-          ${a.prmp>0?`<div class="ln"><span>PRMP Image (HT)</span><b>${fmtE(a.prmp)}</b></div>`:''}
-          <div class="chips">${[1.20,1.25,1.30,1.35,1.40].map(k=>`<button class="chip ${Math.abs(k-coef0)<1e-6?'on':''}" data-coef="${k}">× ${fmtN(k,2)}</button>`).join('')}</div>
-          <div class="row"><span style="font-size:14px;white-space:nowrap">Coef.</span><input id="fCoef" class="in" inputmode="decimal" value="${fmtN(coef0,2)}" style="width:90px;text-align:center;font-weight:800"><div id="fPrixCalc" style="flex:1;text-align:right"></div></div>
-          <div class="note">⚠️ Le revient est déduit du PV 4. Si le PV 4 n'a pas été remis à jour après le dernier conteneur, ce revient est faux.</div></div>`;
+          <div class="ln"><span>${R.src==='prmp'?'Revient Image (PRMP, HT)':'Revient estimé (PV4 ÷ '+fmtN(coefRef(),2)+')'}</span><b>${fmtE(rev)}</b></div>
+          ${coefPV4?`<div class="ln"><span>PV 4 = revient ×</span><b>${fmtN(coefPV4,2)}</b></div>`:''}
+          <div class="chips">${[1.20,1.25,1.30,1.35,1.40].map(k=>`<button class="chip ${coef0&&Math.abs(k-coef0)<1e-6?'on':''}" data-coef="${k}">× ${fmtN(k,2)}</button>`).join('')}</div>
+          <div class="row"><span style="font-size:14px;white-space:nowrap">Coef.</span><input id="fCoef" class="in" inputmode="decimal" value="${coef0?fmtN(coef0,2):''}" placeholder="libre" style="width:90px;text-align:center;font-weight:800"><div id="fPrixCalc" style="flex:1;text-align:right"></div></div>
+          ${R.src==='prmp'?'<div class="note">Choisis un coefficient : le prix HT de la ligne devient revient × coefficient. Sans choix, c’est le PV 4.</div>':'<div class="note">⚠️ Pas de PRMP dans l’export pour cet article : revient estimé depuis le PV 4, à vérifier dans Image.</div>'}</div>`;
       }
       h+=`</div>`;
     }else h+=`<div class="sec"><h3>Prix</h3><div class="muted" style="font-size:13px">Pas de prix de vente 4 dans l'export Image pour cet article.</div></div>`;
   }
   // Ajout au panier
   h+=`<div class="sec"><h3>Ajouter à ma demande</h3><div class="row" style="justify-content:space-between"><div class="qty"><button data-q="-1">−</button><input id="fQte" class="in" inputmode="decimal" value="${fmtQ(qte0)}"><button data-q="1">＋</button></div>
-    ${pv4?`<div style="text-align:right;font-size:13px">Prix TTC unit.<br><input id="fPu" class="in" inputmode="decimal" style="width:110px;text-align:right;font-weight:700;padding:8px" value="${fmtN(enPanier&&enPanier.puTTC?enPanier.puTTC:(priv&&rev?rev*coef0:pv4.ttc),2)}"></div>`:''}</div>
+    ${pv4?`<div style="text-align:right;font-size:13px">Prix HT unit.<br><input id="fPu" class="in" inputmode="decimal" style="width:110px;text-align:right;font-weight:700;padding:8px" value="${fmtN(enPanier&&puHT(enPanier,tva())?puHT(enPanier,tva()):(priv&&rev&&coef0?rev*coef0:pv4.ht),2)}"></div>`:''}</div>
     <div id="fAlerte"></div>
     <div class="btns"><button class="btn b-blue" id="fAjout">🧺 ${enPanier?'Mettre à jour dans ma demande':'Ajouter à ma demande'}</button></div></div>`;
   $('sheetBox').innerHTML=h;$('sheet').classList.remove('hidden');
   if(!maj)$('sheetBox').scrollTop=0;
   const majCalc=()=>{const k=parseFloat(String($('fCoef')?.value||'').replace(',','.'));const el=$('fPrixCalc');if(!el)return;
-    if(!(k>0)){el.innerHTML='';return;}const ttc=rev*k;el.innerHTML=`<b style="font-size:18px">${fmtE(ttc)}</b> TTC<br><span class="muted" style="font-size:12px">${fmtE(ttc/(1+tva()/100))} HT · marge ${fmtE(ttc-rev)}</span>`;};
+    if(!(k>0)){el.innerHTML='<span class="muted" style="font-size:12.5px">choisis un coefficient</span>';return;}const ht=rev*k;el.innerHTML=`<b style="font-size:18px">${fmtE(ht)}</b> HT<br><span class="muted" style="font-size:12px">${fmtE(ht*(1+tva()/100))} TTC · marge ${fmtE(ht-rev)}</span>`;};
   majCalc();
   const alerte=()=>{const q=parseFloat(String($('fQte').value).replace(',','.'))||0;const el=$('fAlerte');
     el.innerHTML=e.dispo!=null&&q>e.dispo?`<div class="warn">Il manque <b>${fmtQ(q-Math.max(0,e.dispo))}</b> : tu pourras demander une commande fournisseur depuis ta demande.</div>`:'';};
@@ -658,13 +677,13 @@ function ouvrirFiche(code,maj){
   };
   $('sheetBox').oninput=ev=>{if(ev.target.id==='fCoef'){FICHE_COEF=parseFloat(String(ev.target.value).replace(',','.'))||FICHE_COEF;majCalc();if($('fPu')&&rev&&FICHE_COEF>0)$('fPu').value=fmtN(rev*FICHE_COEF,2);}if(ev.target.id==='fQte')alerte();};
 }
-let FICHE_COEF=1.30;
+let FICHE_COEF=null;
 function fermerFiche(){$('sheet').classList.add('hidden');FICHE=null;}
 function ajouterPanier(a,e){
   const q=parseFloat(String($('fQte').value).replace(',','.'));
   if(!(q>0)){toast('Indique une quantité.','wa');return;}
   const pu=$('fPu')?parseFloat(String($('fPu').value).replace(/\s/g,'').replace(',','.')):null;
-  const l={ref:a.code,des:a.lib,qte:q,stock:a.stock,dispo:e.dispo,frs:a.frs,puTTC:pu>0?pu:null,pv4:a.pv&&a.pv[4]?a.pv[4].ttc:null};
+  const l={ref:a.code,des:a.lib,qte:q,stock:a.stock,dispo:e.dispo,frs:a.frs,puHT:pu>0?pu:null,pv4:a.pv&&a.pv[4]?a.pv[4].ht:null};
   const i=PAN.lignes.findIndex(x=>normRef(x.ref)===normRef(a.code));
   if(i>=0)PAN.lignes[i]=l;else PAN.lignes.push(l);
   panSave();fermerFiche();toast(`✓ ${a.code} × ${fmtQ(q)} dans ta demande`,'ok');
@@ -678,10 +697,10 @@ function renderPanier(){
   if(!PAN.date||PAN.date<premierJour(new Date())||jourFerme(PAN.date))PAN.date=premierJour(new Date());
   if(!PAN.lignes.length){box.innerHTML=`<div class="empty">🧺 Ta demande est vide.<br>Cherche un article dans <b>Stock</b> puis « Ajouter à ma demande ».</div>`;return;}
   const manques=PAN.lignes.filter(l=>manqueLigne(l)>0);
-  const tot=totauxDevis(PAN.lignes.filter(l=>l.puTTC),tva());
+  const tot=totauxDevis(PAN.lignes.filter(l=>puHT(l,tva())),tva());
   box.innerHTML=`<div class="card"><div style="font-weight:800;color:var(--navy);margin-bottom:4px">Articles (${PAN.lignes.length})</div>
     ${PAN.lignes.map((l,i)=>{const m=manqueLigne(l);return `<div class="cl"><div class="c"><b class="mono">${esc(l.ref)}</b><div style="color:var(--text2);font-size:13px">${esc(l.des)}</div>
-      <div style="font-size:12px;margin-top:2px">${m>0?`<span class="pill p-ko">manque ${fmtQ(m)}</span>`:`<span class="pill p-ok">dispo</span>`}${l.puTTC?` <span class="muted">${fmtE(l.puTTC)} TTC</span>`:''}</div></div>
+      <div style="font-size:12px;margin-top:2px">${m>0?`<span class="pill p-ko">manque ${fmtQ(m)}</span>`:`<span class="pill p-ok">dispo</span>`}${puHT(l,tva())?` <span class="muted">${fmtE(puHT(l,tva()))} HT</span>`:''}</div></div>
       <input inputmode="decimal" data-pq="${i}" value="${fmtQ(l.qte)}"><button class="del" data-pdel="${i}">✕</button></div>`;}).join('')}
     ${tot.ttc>0?`<div style="margin-top:8px"><div class="tot"><span>Total HT</span><b>${fmtE(tot.ht)}</b></div><div class="tot"><span>TVA ${fmtN(tva(),1)} %</span><span>${fmtE(tot.tva)}</span></div><div class="tot big"><span>Total TTC</span><span>${fmtE(tot.ttc)}</span></div></div>`:''}
   </div>
@@ -727,7 +746,7 @@ function controlesDemande(type){
   if(err.length){toast('Manque : '+err.join(', '),'wa');return false;}
   return true;
 }
-const lignesJSON=()=>JSON.stringify(PAN.lignes.map(l=>({ref:l.ref,des:_t(l.des,120),qte:+l.qte,stock:l.stock,dispo:(()=>{const a=S.idx.get(normRef(l.ref));return a?etatArticle(a).dispo:l.dispo;})(),frs:l.frs||'',puTTC:l.puTTC||null})));
+const lignesJSON=()=>JSON.stringify(PAN.lignes.map(l=>({ref:l.ref,des:_t(l.des,120),qte:+l.qte,stock:l.stock,dispo:(()=>{const a=S.idx.get(normRef(l.ref));return a?etatArticle(a).dispo:l.dispo;})(),frs:l.frs||'',puHT:puHT(l,tva())})));
 // Mail aux vendeurs (envoyé par le flux DT_Notifications : Notif = « À envoyer »)
 function mailVendeurs(num,type){
   const td='style="border:1px solid #d1d5db;padding:4px 8px"';
@@ -815,10 +834,10 @@ async function pdfDevis(num,lignes,client,chantier,auteur){
   enteteTab();
   const t=tva();let totHT=0;
   for(const l of lignes){
-    const puHT=arr2((+l.puTTC||0)/(1+t/100)),th=arr2(puHT*(+l.qte||0));totHT+=th;
+    const pu=arr2(puHT(l,t)||0),th=arr2(pu*(+l.qte||0));totHT+=th;
     const L=couper(l.des,X.q-X.des-10,{});
     if(y-L.length*11<110){page=doc.addPage([W,Hh]);y=Hh-M;enteteTab();}
-    txt(l.ref,X.ref+4,y,{b:true});L.forEach((s,i)=>txt(s,X.des,y-i*11));droite(fmtQ(+l.qte),X.q+30,y);droite(fmtN(puHT,2),X.pu+60,y);droite(fmtN(th,2),X.tot-4,y);
+    txt(l.ref,X.ref+4,y,{b:true});L.forEach((s,i)=>txt(s,X.des,y-i*11));droite(fmtQ(+l.qte),X.q+30,y);droite(fmtN(pu,2),X.pu+60,y);droite(fmtN(th,2),X.tot-4,y);
     y-=Math.max(1,L.length)*11+5;page.drawLine({start:{x:M,y:y+3},end:{x:W-M,y:y+3},thickness:.5,color:LIGNE});
   }
   totHT=arr2(totHT);const tv=arr2(totHT*t/100);
@@ -833,7 +852,7 @@ async function pdfDevis(num,lignes,client,chantier,auteur){
 }
 async function actionDevis(){
   if(!controlesDemande('devis'))return;
-  const sansPrix=PAN.lignes.filter(l=>!(+l.puTTC>0));
+  const sansPrix=PAN.lignes.filter(l=>!(puHT(l,tva())>0));
   if(sansPrix.length){toast(`Prix manquant pour : ${sansPrix.map(l=>l.ref).join(', ')} (ouvre l'article et indique le prix).`,'wa');return;}
   busy('Création du devis…');
   try{
@@ -844,7 +863,7 @@ async function actionDevis(){
       // Mail aux vendeurs : devis à ressaisir dans Image
       const td='style="border:1px solid #d1d5db;padding:4px 8px"';
       try{await spPatch(C.bc,DT_LISTE,d.ID,{Notif:'À envoyer',Notif_Dest:emailsVendeurs()||null,Notif_Objet:_t(`📄 Devis express ${d.Title} — ${PAN.client} (${moi()}) à ressaisir dans Image`),
-        Resume_Notif:`<p><b>${esc(userName())}</b> a envoyé un devis express <b>${esc(d.Title)}</b> au client <b>${esc(PAN.client)}</b>. Il est à ressaisir dans Image (PDF joint à la demande dans SharePoint).</p><table style="border-collapse:collapse;font-family:Arial;font-size:13px"><tr style="background:#f1f5f9"><th ${td}>Réf.</th><th ${td}>Désignation</th><th ${td}>Qté</th><th ${td}>PU TTC</th></tr>${PAN.lignes.map(l=>`<tr><td ${td}><b>${esc(l.ref)}</b></td><td ${td}>${esc(l.des)}</td><td ${td} align="right">${fmtQ(+l.qte)}</td><td ${td} align="right">${fmtE(l.puTTC)}</td></tr>`).join('')}</table>`});}catch(e){console.warn(e);}
+        Resume_Notif:`<p><b>${esc(userName())}</b> a envoyé un devis express <b>${esc(d.Title)}</b> au client <b>${esc(PAN.client)}</b>. Il est à ressaisir dans Image (PDF joint à la demande dans SharePoint).</p><table style="border-collapse:collapse;font-family:Arial;font-size:13px"><tr style="background:#f1f5f9"><th ${td}>Réf.</th><th ${td}>Désignation</th><th ${td}>Qté</th><th ${td}>PU HT</th></tr>${PAN.lignes.map(l=>`<tr><td ${td}><b>${esc(l.ref)}</b></td><td ${td}>${esc(l.des)}</td><td ${td} align="right">${fmtQ(+l.qte)}</td><td ${td} align="right">${fmtE(puHT(l,tva()))}</td></tr>`).join('')}</table>`});}catch(e){console.warn(e);}
     }
     await partagerPdf(bytes,nom,`Bonjour, voici notre devis ${d.Title}${PAN.client?' pour '+PAN.client:''}. Réseaux Plus — ${moi()}`);
     finDemande(`✓ Devis ${d.Title} créé. Un vendeur le ressaisira dans Image.`);
@@ -921,14 +940,14 @@ function renderDemandes(t){if(t!==undefined)DM_TOUS=!!t;
 function detailDemande(id){
   const d=S.dt.find(x=>x.ID===id);if(!d)return;
   const ls=dtLignes(d);const st=d.Statut||'Nouvelle';
-  const avecPrix=ls.filter(l=>+l.puTTC>0);const tot=totauxDevis(avecPrix,tva());
+  const avecPrix=ls.filter(l=>puHT(l,tva())>0);const tot=totauxDevis(avecPrix,tva());
   const dk=iso=>iso?fmtD(dkeyLocal(iso)):'';
   const h=`<div class="hd"><div><h2 class="mono">${esc(d.Title)}</h2><div class="sub"><b>${esc(d.Type_Demande||'')}</b> · ${esc(d.Client||'')}${d.Chantier?' · '+esc(d.Chantier):''}</div>
       <div style="margin-top:6px"><span class="pill ${ST_CLS[st]||'p-gr'}">${esc(st)}</span></div></div><button class="x" onclick="fermerFiche()">✕</button></div>
     <div class="sec"><h3>Articles</h3>
       ${ls.map(l=>{const a=S.idx.get(normRef(l.ref));const e=a?etatArticle(a):null;
         return `<div class="ln" ${a?`data-fref="${esc(l.ref)}" style="cursor:pointer"`:''}><span><b class="mono">${esc(l.ref)}</b> × <b>${fmtQ(+l.qte)}</b><br><span class="muted" style="font-size:12.5px">${esc(l.des||'')}</span>
-          <br><span style="font-size:12px">${l.puTTC?`<b>${fmtE(+l.puTTC)} TTC</b> · `:''}dispo à la demande ${fmtQ(l.dispo)}${e?` · <b>aujourd'hui ${fmtQ(e.dispo)}</b>`:''}</span></span>${a?'<span class="muted">›</span>':''}</div>`;}).join('')||'<div class="muted">Aucun article.</div>'}
+          <br><span style="font-size:12px">${puHT(l,tva())?`<b>${fmtE(puHT(l,tva()))} HT</b> · `:''}dispo à la demande ${fmtQ(l.dispo)}${e?` · <b>aujourd'hui ${fmtQ(e.dispo)}</b>`:''}</span></span>${a?'<span class="muted">›</span>':''}</div>`;}).join('')||'<div class="muted">Aucun article.</div>'}
       ${tot.ttc>0?`<div style="margin-top:8px"><div class="tot"><span>Total HT</span><b>${fmtE(tot.ht)}</b></div><div class="tot"><span>TVA ${fmtN(tva(),1)} %</span><span>${fmtE(tot.tva)}</span></div><div class="tot big"><span>Total TTC</span><span>${fmtE(tot.ttc)}</span></div></div>`:''}
     </div>
     <div class="sec"><h3>Suivi</h3>
@@ -948,11 +967,11 @@ function detailDemande(id){
   $('sheetBox').innerHTML=h;$('sheet').classList.remove('hidden');$('sheetBox').scrollTop=0;
   $('sheetBox').oninput=null;
   $('sheetBox').onclick=async ev=>{
-    const r=ev.target.closest('[data-fref]');if(r){FICHE_COEF=1.30;ouvrirFiche(r.dataset.fref);return;}
+    const r=ev.target.closest('[data-fref]');if(r){FICHE_COEF=null;ouvrirFiche(r.dataset.fref);return;}
     if(ev.target.id==='dmAnnul'){fermerFiche();annulerDemande(id);return;}
     if(ev.target.id==='dmCopie'){
       for(const l of ls){const a=S.idx.get(normRef(l.ref));const i=PAN.lignes.findIndex(x=>normRef(x.ref)===normRef(l.ref));
-        const nl={ref:l.ref,des:l.des||(a&&a.lib)||'',qte:+l.qte,stock:a?a.stock:l.stock,dispo:a?etatArticle(a).dispo:l.dispo,frs:l.frs||(a&&a.frs)||'',puTTC:+l.puTTC||null,pv4:a&&a.pv&&a.pv[4]?a.pv[4].ttc:null};
+        const nl={ref:l.ref,des:l.des||(a&&a.lib)||'',qte:+l.qte,stock:a?a.stock:l.stock,dispo:a?etatArticle(a).dispo:l.dispo,frs:l.frs||(a&&a.frs)||'',puHT:puHT(l,tva()),pv4:a&&a.pv&&a.pv[4]?a.pv[4].ht:null};
         if(i>=0)PAN.lignes[i]=nl;else PAN.lignes.push(nl);}
       if(!PAN.client)PAN.client=d.Client||'';panSave();fermerFiche();vue('panier');toast('Articles repris dans ta demande.','ok');return;}
     if(ev.target.id==='dmPdf'){
@@ -1015,7 +1034,7 @@ async function rafraichir(force){
 // ═══ ÉVÉNEMENTS ═══
 function brancher(){
   $('q').addEventListener('input',()=>{clearTimeout(_rechH);_rechH=setTimeout(renderResultats,120);});
-  $('results').addEventListener('click',e=>{const r=e.target.closest('[data-ref]');if(r){FICHE_COEF=1.30;ouvrirFiche(r.dataset.ref);}});
+  $('results').addEventListener('click',e=>{const r=e.target.closest('[data-ref]');if(r){FICHE_COEF=null;ouvrirFiche(r.dataset.ref);}});
   $('sheet').addEventListener('click',e=>{if(e.target.id==='sheet')fermerFiche();});
   $('nav').addEventListener('click',e=>{const b=e.target.closest('button[data-v]');if(b){if(S.vue==='panier')lirePanierForm();vue(b.dataset.v);}});
   $('panier').addEventListener('click',e=>{
@@ -1040,6 +1059,7 @@ function brancher(){
   window.addEventListener('resize',hauteurTop);
 }
 function manifeste(){
+  $('topLogo').src='data:image/jpeg;base64,'+LOGO_B64;
   const m={name:'Réseaux Plus — Stock terrain',short_name:'RP Terrain',start_url:C.redirectUri,display:'standalone',background_color:'#0a1f3d',theme_color:'#0a1f3d',
     icons:[{src:'data:image/jpeg;base64,'+LOGO_B64,sizes:'600x186',type:'image/jpeg'}]};
   $('mf').href=URL.createObjectURL(new Blob([JSON.stringify(m)],{type:'application/manifest+json'}));
@@ -1068,7 +1088,7 @@ function demoDonnees(){
   S.arts=[mk('140Y025','ROBINET D ARRET PE 25 LAITON',42,38.5,'HUOT'),mk('146001','EMBASE POUR ROBINET 1/4 TOUR',12,14.2,'HUOT'),mk('117003','COUDE PVC 90° D110 A COLLER',230,6.8,'NICOLL',100),
     mk('11B200','TE PVC 87°30 D100 FF',0,9.9,'NICOLL',60),mk('179025','TUBE PEHD D25 PN16 COURONNE 50 M',8,74,'STRADAL'),mk('038160','VANNE A OPERCULE DN100 BRIDE',3,412,'PAM',264),
     mk('210450','REGARD BETON 40X40',25,58,'PREFA'),mk('305110','TAMPON FONTE D400 850',4,690,'PAM')];
-  S.idx=new Map(S.arts.map(a=>[normRef(a.code),a]));S.src='q19';S.srcDate=new Date(Date.now()-5*36e5).toISOString();S.srcNom='Query19_démo.slk';S.cols={prix:'TTC 1,4',prmp:false};
+  S.arts[0].prmp=24.5;S.idx=new Map(S.arts.map(a=>[normRef(a.code),a]));S.src='q19';S.srcDate=new Date(Date.now()-5*36e5).toISOString();S.srcNom='Query19_démo.slk';S.cols={prix:'TTC 1,4',prmp:false};
   S.ann=[{ID:1,Article:'140Y025',Qte:10,Client_Reserve:'SOGETRA',Demande_Par:'Fred',Expire_Le:new Date(Date.now()+5*864e5).toISOString()}];
   S.sess=[{ID:5,Numero_BL:'PREP-20261216-0930',Client:'SAS TRAPEG',Type_Operation:'Préparation matériel',Statut:'Terminée'}];
   S.lsc=[{Session_ScanId:5,Reference_Article:'117003',Quantite_Attendue:40,Quantite_Scannee:40}];
