@@ -1261,8 +1261,11 @@ async function loadAttachments(){
   catch(e){if(W){W.att=[];renderAtt();}console.warn(e);}
 }
 async function closeFiche(force){
+  if(!force&&W&&W.dirty&&!W.lecture&&!W.verrouAutre&&!W.conflit)await ficheFlush();
+  const recharger=W&&W.autoFait;
   if(!force&&W&&W.dirty){const ok=await showConfirm('Modifications non enregistrées','Tu as des modifications non enregistrées dans ce dossier. Les abandonner ?','Abandonner','danger');if(!ok)return;}
   dosLibererVerrou();W=null;$('ovFiche').classList.remove('open');$('fiche').innerHTML='';$('fiche').classList.remove('verrou');document.body.style.overflow='';
+  if(recharger)loadAll().catch(e=>console.warn(e));
 }
 function fField(label,f,opts={}){
   const v=W.a[f]??'';const cls=['f'];if(opts.auto)cls.push('auto');if(opts.req)cls.push('req');
@@ -2159,7 +2162,7 @@ const rxNomDossier=d=>d.a?(d.a.N_Dossier||d.a.Title||'n°'+d.id):'n°'+d.id+' (s
 const nomCourtTxt=n=>{const f=DATA.frs.find(x=>x.Title===n);return f?nomCourt(f):String(n||'');};
 async function rxEnvoyer(){
   if(!W)return;if(RX.envoi){toast('⏳ Envoi déjà en cours, patiente…','wa');return;}
-  if(W.dirty){toast('Enregistre d’abord le dossier.','ko');return;}
+  if(W.dirty&&!(await ficheFlush())){toast('Enregistre d’abord le dossier.','ko');return;}
   if(RX.err==='colonnes'||RX.err==='acces'){toast('🔴 Portail Scan pas prêt : '+(RX.err==='colonnes'?'colonnes ID_Arrivage / Conteneur / Fournisseur à créer dans Sessions_Scan':RX.errMsg),'ko');return;}
   const tous=artsGroupes();tous.forEach(g=>g.rx=rxGroupe(g));
   const F=new Map();tous.filter(g=>!g.rx.sess).forEach(g=>{if(!F.has(g.fkey))F.set(g.fkey,[]);F.get(g.fkey).push(g);});
@@ -2271,7 +2274,7 @@ async function bcExclure(key){
 // ═══ CONTRÔLE AU BUREAU (livraison directe, ex. Saint-Martin) : pas de magasinier, validation sur factures et avis de livraison ═══
 const estLivDirecte=a=>/NORD|MARTIN|SXM|BARTH/i.test([a&&a.Categorie,a&&a.Title,a&&a.Conteneur].join(' '));
 async function rxValiderBureau(){
-  if(!W)return;if(W.dirty){toast('Enregistre d’abord le dossier.','ko');return;}
+  if(!W)return;if(W.dirty&&!(await ficheFlush())){toast('Enregistre d’abord le dossier.','ko');return;}
   if(RX.err==='colonnes'||RX.err==='acces'){toast('🔴 Portail Scan pas prêt','ko');return;}
   const G=artsGroupes();G.forEach(g=>g.rx=rxGroupe(g));
   const enCours=[...new Map(G.filter(g=>g.rx.sess&&g.rx.cours).map(g=>[g.rx.sess.ID,g])).values()];
@@ -2785,7 +2788,7 @@ function refreshComputed(){
   // barre d'enregistrement
   const nMod=W.lines.filter(l=>l._st).length+(headDiff().length?1:0);
   $('savebar').classList.toggle('dirty',W.dirty);
-  $('saveMsg').textContent=W.dirty?`● ${nMod} modification${nMod>1?'s':''} non enregistrée${nMod>1?'s':''}`:'✓ Tout est enregistré';
+  $('saveMsg').textContent=W.autoMsg&&(W.dirty||/^✓/.test(W.autoMsg))?W.autoMsg:(W.dirty?`● ${nMod} modification${nMod>1?'s':''} non enregistrée${nMod>1?'s':''}`:'✓ Tout est enregistré');
 }
 function renderAtt(){
   if(!W||!$('attBox'))return;
@@ -2793,7 +2796,15 @@ function renderAtt(){
   $('attBox').innerHTML=W.att.length?W.att.map(f=>`<div class="att">📄 <a href="${esc(f.ServerRelativeUrl&&f.ServerRelativeUrl.startsWith('/')?C.spRoot+f.ServerRelativeUrl:f.ServerRelativeUrl)}" target="_blank" rel="noopener">${esc(f.FileName)}</a></div>`).join(''):'<span class="muted" style="font-size:13px">Aucun document. Ajoute l’extrait d’expédition, le colisage…</span>';
 }
 function headDiff(){return HEAD_EDIT.filter(f=>String(W.a[f]??'')!==String(W.aOrig[f]??''));}
-function markDirty(){W.dirty=W.lines.some(l=>l._st)||headDiff().length>0;}
+function markDirty(){W.dirty=W.lines.some(l=>l._st)||headDiff().length>0;if(W.dirty)autoSavePlanifier();}
+// ═══ ENREGISTREMENT AUTOMATIQUE DU DOSSIER ═══
+// 3 s après la dernière modification, sans recharger la fiche (la saisie n'est pas interrompue)
+const AUTO_SAVE_MS=3000;
+function autoSavePlanifier(){if(!W||W.lecture||W.verrouAutre||W.conflit)return;clearTimeout(W.autoT);W.autoMsg='● Enregistrement automatique…';W.autoT=setTimeout(()=>{W&&(W.autoT=null);saveFiche(true);},AUTO_SAVE_MS);}
+// avant une action qui exige un dossier enregistré (envoi à Fabrice, magasin…) : on enregistre tout de suite
+async function ficheFlush(){if(!W)return false;if(W.autoT){clearTimeout(W.autoT);W.autoT=null;}
+  for(let i=0;i<40&&SAVING;i++)await new Promise(r=>setTimeout(r,250));
+  if(W&&W.dirty)await saveFiche(true);return !!W&&!W.dirty;}
 
 // Saisie dans la fiche (délégation)
 document.addEventListener('input',e=>{
@@ -2909,17 +2920,23 @@ function lineBody(l){
 let SAVING=false;
 const STATUTS_VERROU=['À valider Fabrice','Validé','Clôturé'];
 function toggleDetail(){const d=$('detailBox'),b=$('btnDetail');if(!d)return;const o=d.style.display==='none';d.style.display=o?'':'none';b.textContent=o?'🙈 Masquer le détail':'👁 Voir le détail du dossier (lecture seule)';}
-async function saveFiche(){
-  if(W&&W.verrouAutre){toast('🔒 '+W.verrouAutre.par+' est dans ce dossier : enregistrement impossible','ko');return;}
+async function saveFiche(auto){
+  auto=auto===true;
+  if(W&&W.autoT){clearTimeout(W.autoT);W.autoT=null;}
+  const pause=m=>{if(auto&&W){W.autoMsg='⏸ Pas enregistré : '+m;refreshComputed();}else toast('🔴 '+m,'ko');};
+  if(W&&W.verrouAutre){if(!auto)toast('🔒 '+W.verrouAutre.par+' est dans ce dossier : enregistrement impossible','ko');return;}
   if(W&&W.lecture)return;
-  if(!W||SAVING)return;
+  if(!W)return;
+  if(SAVING){if(auto)autoSavePlanifier();return;}
+  if(auto&&!W.dirty)return;
   const bad=W.lines.filter(l=>l._st!=='del'&&LINE_NUM.some(f=>l['_bad_'+f]));
-  if(bad.length){toast(`🔴 ${bad.length} ligne(s) contiennent un montant illisible (en rouge). Corrige-les avant d'enregistrer.`,'ko');return;}
-  if(!String(W.a.Title||'').trim()){toast('🔴 La référence du dossier est obligatoire.','ko');return;}
+  if(bad.length){pause(`${bad.length} ligne(s) contiennent un montant illisible (en rouge). Corrige-les.`);return;}
+  if(!String(W.a.Title||'').trim()){pause('la référence du dossier est obligatoire.');return;}
   if(W.verrouAutre){toast('🔒 '+W.verrouAutre.par+' est dans ce dossier : enregistrement impossible','ko');return;}
   if(!DEMO&&W.modLast){try{const it=await dosLire(W.id);
     if(it&&it.Modified!==W.modLast&&(it.Editor&&it.Editor.Title)!==moiNom()){W.conflit={par:(it.Editor&&it.Editor.Title)||'quelqu’un',le:it.Modified};renderFiche();renderLines&&renderLines();refreshComputed&&refreshComputed();
       toast(`🔴 ${W.conflit.par} a modifié ce dossier pendant que tu étais dedans : recharge-le avant d’enregistrer`,'ko');return;}}catch(e){console.warn('[verrou]',e);}}
+  if(auto)return saveFicheAuto();
   SAVING=true;const btn=$('btnSave');btn.disabled=true;btn.textContent='Enregistrement…';
   try{
     for(const l of W.lines.filter(x=>x._st==='del'&&x.ID))await spDelete('Lignes_Arrivage',l.ID,DATA.lig.find(x=>x.ID===l.ID));
@@ -2940,6 +2957,41 @@ async function saveFiche(){
     toast('🔴 Enregistrement interrompu : '+e.message+' — recharge le dossier pour vérifier ce qui a été enregistré.','ko');
     console.error(e);
   }finally{SAVING=false;const b=$('btnSave');if(b){b.disabled=false;b.textContent='💾 Enregistrer';}}
+}
+
+// Enregistrement automatique : mêmes écritures que saveFiche, mais la fiche reste ouverte telle quelle.
+// Les états sont « pris » au départ : une saisie faite pendant l'enregistrement repart dans le suivant.
+async function saveFicheAuto(){
+  const w=W;SAVING=true;w.autoMsg='⏳ Enregistrement…';refreshComputed();
+  const pris=w.lines.filter(l=>l._st).map(l=>({l,st:l._st}));pris.forEach(x=>{if(x.st==='mod')x.l._st='';});
+  const hd=headDiff(),hv={};hd.forEach(f=>hv[f]=w.a[f]);
+  const propre=l=>{const o={};Object.keys(l).forEach(k=>{if(k[0]!=='_')o[k]=l[k];});return o;};
+  try{
+    for(const {l} of pris.filter(x=>x.st==='del'&&x.l.ID)){await spDelete('Lignes_Arrivage',l.ID,DATA.lig.find(x=>x.ID===l.ID));DATA.lig=DATA.lig.filter(x=>x.ID!==l.ID);}
+    w.lines=w.lines.filter(l=>!pris.some(x=>x.l===l&&x.st==='del'));
+    for(const {l} of pris.filter(x=>x.st==='new')){if(l._st==='del'){continue;}const b0=lineBody(l),j0=JSON.stringify(b0);const cr=await spPost('Lignes_Arrivage',b0);l.ID=cr.ID;l._st=JSON.stringify(lineBody(l))!==j0?'mod':'';DATA.lig.push({...propre(l),ID:cr.ID,ID_Arrivage:w.id});}
+    for(const {l} of pris.filter(x=>x.st==='mod'&&x.l.ID)){const av=DATA.lig.find(x=>x.ID===l.ID);await spPatch('Lignes_Arrivage',l.ID,lineBody(l),av);if(av)Object.assign(av,propre(l));}
+    const c=calc(w.lines.filter(l=>l._st!=='del'));const a=w.a;const body={};
+    hd.forEach(f=>{const v=hv[f];body[f]=DATE_FIELDS.includes(f)?toSP(v):(f==='ID_Transitaire'?(v||null):(f==='Nb_Conteneurs'?(parseInt(v,10)||null):(v===''?null:v)));});
+    if(w.autoEP&&a.Date_Entrepot_Prevue&&a.Date_Entrepot_Prevue!==w.aOrig.Date_Entrepot_Prevue)body.Date_Entrepot_Prevue=toSP(a.Date_Entrepot_Prevue);
+    if(a.ID_Transitaire!==w.aOrig.ID_Transitaire)body.ID_Transitaire=a.ID_Transitaire||null;
+    const st=statutAuto(a);if(st!==w.aOrig.Statut)body.Statut=st;
+    body.Total_VM=r2(c.vm);body.Total_CIF=r2(c.cif);body.Total_Frais=r2(c.frais);body.Coef_Reel=c.coef;
+    const arr=DATA.arr.find(x=>x.ID===w.id);
+    await spPatch('Arrivages',w.id,body,arr);
+    hd.forEach(f=>w.aOrig[f]=hv[f]);
+    if(w.autoEP&&a.Date_Entrepot_Prevue&&body.Date_Entrepot_Prevue)w.aOrig.Date_Entrepot_Prevue=a.Date_Entrepot_Prevue;
+    w.aOrig.ID_Transitaire=a.ID_Transitaire;a.Statut=st;w.aOrig.Statut=st;
+    if(arr){hd.forEach(f=>arr[f]=body[f]);Object.assign(arr,{Statut:st,Total_VM:body.Total_VM,Total_CIF:body.Total_CIF,Total_Frais:body.Total_Frais,Coef_Reel:body.Coef_Reel});}
+    if(!DEMO){try{const it=await dosLire(w.id);if(it&&it.Modified)w.modLast=it.Modified;}catch(e){}}
+    w.autoFait=true;w.autoMsg='✓ Enregistré automatiquement à '+new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});
+  }catch(e){
+    // on remet les états pour que rien ne se perde : le prochain enregistrement reprendra
+    pris.forEach(x=>{if(x.st==='mod'&&!x.l._st)x.l._st='mod';if(x.st==='del'&&x.l.ID&&DATA.lig.some(z=>z.ID===x.l.ID)&&!w.lines.includes(x.l)){x.l._st='del';w.lines.push(x.l);}});
+    w.autoMsg='🔴 Enregistrement automatique interrompu ('+e.message+') : clique sur 💾 Enregistrer';console.error(e);
+    toast('🔴 Enregistrement automatique interrompu : '+e.message,'ko');
+  }finally{SAVING=false;}
+  if(W===w){const t=w.autoT;markDirty();if(!t&&w.dirty&&/^🔴/.test(w.autoMsg)){clearTimeout(w.autoT);w.autoT=null;}refreshComputed();}
 }
 
 // ═══ NOUVEAU DOSSIER ═══
@@ -4091,7 +4143,7 @@ function envoiAlertes(){
   return out;
 }
 async function envoyerFabrice(){
-  if(W.dirty){toast('⚠️ Enregistre d’abord le dossier (Ctrl+S).','wa');return;}
+  if(W.dirty&&!(await ficheFlush())){toast('⚠️ Enregistre d’abord le dossier (Ctrl+S).','wa');return;}
   const a=W.a;const c=ctrlInfo(W.lines);
   const al=envoiAlertes();
   const alHtml=al.length?`<div class="rx-ban warn" style="display:block;margin-bottom:10px"><b>⚠ ${al.length} point${al.length>1?'s':''} à vérifier avant d’envoyer :</b><ul style="margin:6px 0 0 18px;padding:0">${al.map(x=>`<li${x.rg?' style="color:#c2410c;font-weight:700"':''}>${esc(x.t)}</li>`).join('')}</ul>${al.some(x=>x.rg)?'<div style="margin-top:6px;font-size:12.5px;color:#c2410c"><b>Fabrice ne pourra pas ouvrir ces factures.</b> Range d’abord les PDF (onglet Factures), sauf s’ils ne sont vraiment pas encore arrivés.</div>':''}<div style="margin-top:6px;font-size:12px">Tu peux envoyer quand même : Fabrice verra le dossier tel qu’il est.</div></div>`:`<div class="rx-ban ok" style="margin-bottom:10px">✓ Contrôle terminé, vérifié et reporté ; montants conformes.</div>`;
@@ -4174,7 +4226,7 @@ function valHistoHtml(AN){
   return `<details class="val-histo" style="margin:0 0 10px;font-size:12.5px"${W&&W.a.Statut!=='Clôturé'?' open':''}><summary style="cursor:pointer"><b>🔁 Historique des corrections après validation (${AN.length})</b></summary><ul style="margin:6px 0 0 18px;padding:0">${AN.map(x=>`<li>Le ${esc(x.date)}, <b>${esc(x.qui)}</b> a rouvert le dossier : « ${esc(x.motif)} » <span class="muted">— avant : ${esc(x.avant)}</span></li>`).join('')}</ul></details>`;
 }
 async function rouvrirValide(){
-  if(!W)return;if(W.dirty){toast('⚠️ Enregistre d’abord le dossier (Ctrl+S).','wa');return;}
+  if(!W)return;if(W.dirty&&!(await ficheFlush())){toast('⚠️ Enregistre d’abord le dossier (Ctrl+S).','wa');return;}
   const a=W.a;const clo=a.Statut==='Clôturé';
   const motif=await demanderTexte('↩ Rouvrir pour correction',`Le dossier <b>${esc(a.N_Dossier||a.Title)}</b> repasse en correction :
     <ul style="margin:6px 0 8px 18px;padding:0"><li>les montants sont déverrouillés ;</li><li>le gain ou la perte sort de la tirelire jusqu’à la nouvelle validation ;</li><li>Fabrice devra <b>revalider les coefficients</b> et verra ton motif.</li></ul>
