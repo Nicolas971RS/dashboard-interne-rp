@@ -5547,9 +5547,16 @@ async function cmdEnregistrer(r,path,existante,opt){
       ||libres(o=>k2&&norm(o.Ref_2)===k2)
       ||libres(o=>k1&&k1!=='(SANSRÉF)'&&(norm(o.Title)===k1||norm(o.Ref_2)===k1))
       ||libres(o=>d.length>=8&&nDes(o.Designation)===d);};   // réf. changée dans Image : même désignation = même ligne
+  // 2e chance (après toutes les correspondances exactes) : réf. provisoire (« DIVERS »…) remplacée dans Image par la vraie,
+  // désignation tronquée ou ré-espacée → même quantité et désignation qui commence pareil, la réf. de l'ancienne ligne n'étant plus sur le BC
+  const exacts=r.lignes.map(l=>{const o=trouver(l);if(o)prises.add(o.ID);return o;});
+  const surBC=new Set(r.lignes.flatMap(l=>[norm(l.ref),norm(l.ref2)]).filter(Boolean));
+  const memeLigne=(o,l)=>cmdMemeArticle(o,l.qte,l.des)&&!surBC.has(norm(o.Title));
+  const corresp=r.lignes.map((l,i)=>exacts[i]||(()=>{const C=anciennes.filter(o=>!prises.has(o.ID)&&memeLigne(o,l));if(C.length!==1)return null;prises.add(C[0].ID);return C[0];})());
+  prises.clear();
   let k=0;
-  for(const l of r.lignes){
-    k++;const o=trouver(l);
+  for(const [i,l] of r.lignes.entries()){
+    k++;const o=corresp[i];
     if(o){prises.add(o.ID);
       const b={Designation:_trunc(l.des||o.Designation||''),Unite:l.uni||o.Unite||null,Colis:l.colis??o.Colis??null,Ordre:k};
       if(l.ref2&&!o.Ref_2)b.Ref_2=_trunc(l.ref2);
@@ -5569,6 +5576,18 @@ async function cmdEnregistrer(r,path,existante,opt){
   }
   // lignes absentes du nouveau PDF (jamais supprimées si les fiches du magasin n'ont pas pu être lues : on ne saurait pas si elles ont été contrôlées)
   const rxOk=!RX.err&&Array.isArray(RX.sess);
+  const apres=cmdLignes(id);
+  for(const o of anciennes){if(prises.has(o.ID)||reliq||!rxOk)continue;const su=artSuivi(o);
+    if(!su.actif||su.recu>0||su.avant>0)continue;   // seulement « en route » : rien de reçu sur l'ancienne ligne
+    const t=apres.filter(x=>x.ID!==o.ID&&!anciennes.some(z=>z.ID===x.ID&&!prises.has(z.ID))&&!artSuivi(x).actif&&cmdMemeArticle(o,x.Quantite,x.Designation)&&!surBC.has(norm(o.Title)));
+    if(t.length!==1)continue;const n=t[0];
+    for(const sl of RX.lig.filter(x=>n0(x.ID_Ligne_Cmd)===o.ID)){const b={ID_Ligne_Cmd:n.ID,Reference_Article:_trunc(n.Title||n.Ref_2||''),Designation:_trunc(n.Designation||'')};
+      await spPatch('Lignes_Scan',sl.ID,b,sl);Object.assign(sl,b);}
+    if(o.Ecart_ARC&&!n.Ecart_ARC){const b={Ecart_ARC:o.Ecart_ARC,Prix_ARC:o.Prix_ARC??null,Qte_ARC:o.Qte_ARC??null};await spPatch('Lignes_Commande_Frs',n.ID,clean('Lignes_Commande_Frs',b),n);Object.assign(n,b);}
+    rxIndexer();await spDelete('Lignes_Commande_Frs',o.ID,o);prises.add(o.ID);
+    DATA.lcmd=(DATA.lcmd||[]).filter(x=>x.ID!==o.ID);
+    console.info(`[BC ${r.num}] ligne ${o.Title} remplacée par ${n.Title} (fiches magasin déplacées)`);
+  }
   for(const o of anciennes){if(prises.has(o.ID))continue;const su=artSuivi(o);
     if(!rxOk&&!reliq)continue;
     if(reliq){const av=Math.max(0,Math.round((n0(o.Quantite)-su.recu-su.route)*1000)/1000);   // plus rien à livrer : entièrement livrée
@@ -5605,7 +5624,7 @@ async function cmdImporter(path,silencieux,demander){
   if(ex&&!r.reliquat&&demander){   // pas de marque « (n) » : si les quantités baissent ou des lignes disparaissent, c'est peut-être une réimpression du reliquat
     const anc=cmdLignes(ex.ID),nm=x=>arcNorm(x||'');
     const bas=r.lignes.filter(l=>{const o=anc.find(o=>nm(o.Ref_2)===nm(l.ref2)||nm(o.Title)===nm(l.ref));return o&&n0(l.qte)<n0(o.Quantite);}).length;
-    const absentes=anc.filter(o=>!r.lignes.some(l=>nm(o.Ref_2)===nm(l.ref2)||nm(o.Title)===nm(l.ref))).length;
+    const absentes=anc.filter(o=>!r.lignes.some(l=>nm(o.Ref_2)===nm(l.ref2)||nm(o.Title)===nm(l.ref)||cmdMemeArticle(o,l.qte,l.des))).length;   // « DIVERS » remplacé par la vraie réf. : pas une ligne en moins
     if(bas||absentes){
       const no=$('cNo');const t0=no.textContent;no.textContent='Non : le BC a été modifié';
       opt.reliquat=await showConfirm('Réimpression du reliquat ?',`Le PDF relu a ${bas?`<b>${bas}</b> quantité${bas>1?'s':''} plus basse${bas>1?'s':''}`:''}${bas&&absentes?' et ':''}${absentes?`<b>${absentes}</b> ligne${absentes>1?'s':''} en moins`:''} que le BC du portail.<br><br>
@@ -5661,6 +5680,9 @@ async function cmdMaj(id,body,msg){
   catch(e){toast('🔴 '+e.message,'ko');}
 }
 // BC sans prix (total vide ou à 0, ou lignes sans prix) : à compléter dès que l'ARC ou la facture donne les prix
+// même article d'un BC relu : même quantité, désignations identiques au début (sans les espaces, 12 car. au moins)
+function cmdMemeArticle(o,qte,des){const a=String(o.Designation||'').toUpperCase().replace(/\s+/g,''),b=String(des||'').toUpperCase().replace(/\s+/g,'');
+  const m=Math.min(a.length,b.length);return Math.abs(n0(o.Quantite)-n0(qte))<0.001&&m>=12&&a.slice(0,m)===b.slice(0,m);}
 function cmdChiffrage(c){
   if(!c)return null;const L=cmdLignes(c.ID).filter(l=>!estGratuit(l));
   const sansPrix=L.filter(l=>!(n0(l.Prix_Unitaire)||n0(l.Montant_HT)));
