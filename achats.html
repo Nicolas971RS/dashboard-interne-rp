@@ -5579,14 +5579,14 @@ async function cmdEnregistrer(r,path,existante,opt){
   const apres=cmdLignes(id);
   for(const o of anciennes){if(prises.has(o.ID)||reliq||!rxOk)continue;const su=artSuivi(o);
     if(!su.actif||su.recu>0||su.avant>0)continue;   // seulement « en route » : rien de reçu sur l'ancienne ligne
-    const t=apres.filter(x=>x.ID!==o.ID&&!anciennes.some(z=>z.ID===x.ID&&!prises.has(z.ID))&&!artSuivi(x).actif&&cmdMemeArticle(o,x.Quantite,x.Designation)&&!surBC.has(norm(o.Title)));
+    const t=apres.filter(x=>x.ID!==o.ID&&!anciennes.some(z=>z.ID===x.ID&&!prises.has(z.ID))&&(()=>{const s2=artSuivi(x);return !s2.recu&&!s2.route&&!s2.avant;})()&&cmdMemeArticle(o,x.Quantite,x.Designation)&&!surBC.has(norm(o.Title)));
     if(t.length!==1)continue;const n=t[0];
     for(const sl of RX.lig.filter(x=>n0(x.ID_Ligne_Cmd)===o.ID)){const b={ID_Ligne_Cmd:n.ID,Reference_Article:_trunc(n.Title||n.Ref_2||''),Designation:_trunc(n.Designation||'')};
       await spPatch('Lignes_Scan',sl.ID,b,sl);Object.assign(sl,b);}
     if(o.Ecart_ARC&&!n.Ecart_ARC){const b={Ecart_ARC:o.Ecart_ARC,Prix_ARC:o.Prix_ARC??null,Qte_ARC:o.Qte_ARC??null};await spPatch('Lignes_Commande_Frs',n.ID,clean('Lignes_Commande_Frs',b),n);Object.assign(n,b);}
     rxIndexer();await spDelete('Lignes_Commande_Frs',o.ID,o);prises.add(o.ID);
     DATA.lcmd=(DATA.lcmd||[]).filter(x=>x.ID!==o.ID);
-    console.info(`[BC ${r.num}] ligne ${o.Title} remplacée par ${n.Title} (fiches magasin déplacées)`);
+    toast(`✓ BC ${r.num} : ligne ${o.Title} remplacée par ${n.Title} (les ${su.route} pièce(s) en route suivent)`,'ok');
   }
   for(const o of anciennes){if(prises.has(o.ID))continue;const su=artSuivi(o);
     if(!rxOk&&!reliq)continue;
