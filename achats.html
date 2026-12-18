@@ -1759,6 +1759,12 @@ async function rxCharger(){
     catch(e){
       if(!RX.regKo&&/Regularisation/i.test(e.message)){RX.regKo=true;i-=15;continue;}
       if(!RX.verKo&&/Verifie/i.test(e.message)){RX.verKo=true;i-=15;continue;}
+      // erreur passagère (réseau, SharePoint occupé) : on réessaie la même lecture, sinon le lien article ↔ BC serait perdu (plus de « en route »)
+      if(!/colonne|column|field|champ|n.existe pas|does not exist/i.test(e.message)){
+        await new Promise(r=>setTimeout(r,1500));
+        try{b=await spFetch('Lignes_Scan',`$select=${base},${ext}${RX.regKo?'':',Regularisation'}${RX.verKo?'':',Verifie'}&$filter=${f}&$top=5000`);L.push(...b.filter(l=>set.has(n0(l.Session_ScanId))));continue;}
+        catch(e2){console.warn('[Réception] lecture des fiches magasin',e2);throw e2;}}
+      console.warn('[Réception] colonnes manquantes dans Lignes_Scan',e);
       b=await spFetch('Lignes_Scan',`$select=${base},Attachments&$filter=${f}&$top=5000`);RX.err=RX.err||'colonnes';}
     L.push(...b.filter(l=>set.has(n0(l.Session_ScanId))));
   }
@@ -5576,6 +5582,7 @@ async function cmdEnregistrer(r,path,existante,opt){
   }
   // lignes absentes du nouveau PDF (jamais supprimées si les fiches du magasin n'ont pas pu être lues : on ne saurait pas si elles ont été contrôlées)
   const rxOk=!RX.err&&Array.isArray(RX.sess);
+  if(!rxOk&&!reliq)toast('⚠ Fiches du magasin illisibles pour le moment : les lignes retirées du BC sont gardées. Clique « Actualiser » puis relis le BC.','wa');
   const apres=cmdLignes(id);
   for(const o of anciennes){if(prises.has(o.ID)||reliq||!rxOk)continue;const su=artSuivi(o);
     if(!su.actif||su.recu>0||su.avant>0)continue;   // seulement « en route » : rien de reçu sur l'ancienne ligne
