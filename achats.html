@@ -9398,10 +9398,11 @@ function invaVueSuivi(){
     <div class="card-b" style="padding:0"><div class="tblwrap"><table class="inv-t"><thead><tr>${invaPeut()?'<th title="Familles à mettre dans le prochain fichier pour Image">📤</th>':''}<th>Famille</th><th>État</th><th>Compteurs</th><th style="width:180px">Avancement</th><th class="r">Écarts</th><th class="r">Écart €</th><th>Envoi Image</th><th></th></tr></thead><tbody>
     ${F.map(f=>{const st=f.s.Statut,pct=f.total?Math.round(f.faits/f.total*100):0;
       const chip=st===INV_FAIT?`<span class="inv-chip ok">✓ terminée${f.s.Repris_Par||f.s.Magasinier?' · '+esc(f.s.Repris_Par||f.s.Magasinier):''}</span>`:(st==='En cours de scan'||f.noms.length)?'<span class="inv-chip cours">🔄 en cours</span>':'<span class="inv-chip libre">libre</span>';
-      const ei=invaEnvoiFam(f.s,rows);
-      return `<tr>${invaPeut()?`<td><input type="checkbox" data-invimg="${f.s.ID}" ${INVA.selImg.has(f.s.ID)?'checked':''} ${ei.n?'':'disabled'}></td>`:''}<td><b>${esc(invaLib(f.s))}</b></td><td>${chip}${f.rec?` <span class="inv-chip rec">⟳ ${f.rec}</span>`:''}</td><td>${esc(f.noms.join(', ')||'—')}</td>
+      const ei=invaEnvoiFam(f.s,rows),CT=invaConteneurs(),ct=rows.filter(r=>r.baseSess===f.s&&CT.has(r.k));
+      const ctChip=ct.length?` <span class="inv-chip rec" style="background:#fdecea;color:#b71c1c" title="${esc(ct.map(r=>r.ref+' '+r.des+' → '+invaCtTxt(CT.get(r.k))).join('\n'))}">🚢 ${ct.length} art. en conteneur</span>`:'';
+      return `<tr>${invaPeut()?`<td><input type="checkbox" data-invimg="${f.s.ID}" ${INVA.selImg.has(f.s.ID)?'checked':''} ${ei.n?'':'disabled'}></td>`:''}<td><b>${esc(invaLib(f.s))}</b>${ctChip}</td><td>${chip}${f.rec?` <span class="inv-chip rec">⟳ ${f.rec}</span>`:''}</td><td>${esc(f.noms.join(', ')||'—')}</td>
       <td><div class="inv-prog"><span style="width:${pct}%"></span></div><span class="muted" style="font-size:11.5px">${f.faits}/${f.total}</span></td><td class="r">${f.ecarts||'—'}</td><td class="r" style="color:${f.val<0?'var(--red)':f.val>0?'var(--green)':''}">${f.val?fmtN(f.val,0)+' €':'—'}</td>
-      <td style="font-size:12px">${ei.lot?`<span class="inv-chip ok">✓ lot ${ei.lot}</span> <span class="muted">${esc(ei.quand)}</span>`:''}${ei.n?` <span class="inv-chip rec">${ei.n} ligne(s) ${ei.lot?'à renvoyer':'à envoyer'}</span>`:ei.lot?'':'<span class="muted">—</span>'}</td>
+      <td style="font-size:12px">${ei.lot?`<span class="inv-chip ok">✓ lot ${ei.lot}</span> <span class="muted">${esc(ei.quand)}</span>`:''}${ei.n?` <span class="inv-chip rec">${ei.n} ligne(s) ${ei.lot?'à renvoyer':'à envoyer'}</span>${invaPeut()?` <button class="btn sm" data-invimg1="${f.s.ID}" title="Fichier pour Image de cette famille seulement">📤 Fichier</button>`:''}`:ei.lot?'':'<span class="muted">—</span>'}</td>
       <td class="r"><button class="btn sm" data-invfam="${esc(invaCode(f.s))}">Voir</button>${st===INV_FAIT&&invaPeut()?` <button class="btn sm" data-invrouvrir="${f.s.ID}" title="Remet la famille « en cours » sur le Portail Scan">Rouvrir</button>`:''}</td></tr>`;}).join('')}
     </tbody></table></div></div></div>`;
   h+=invaVueLots();
@@ -9416,6 +9417,7 @@ function invaVueSuivi(){
     if(V==='non')return r.etat==='noncompte'||r.etat==='sansfiche';
     if(V==='ab')return r.ab>0;
     if(V==='plus')return r.vu&&!r.base;
+    if(V==='ct')return invaConteneurs().has(r.k);
     if(V==='img')return r.compte!=null&&r.etat!=='rec'&&!!r.a&&!invaEnvoye(r);
     if(V==='jum')return r.jum.length>0&&(r.base||r.vu||Math.abs(r.theo)>0);
     return true;
@@ -9425,13 +9427,13 @@ function invaVueSuivi(){
   const chip=(k,l)=>`<button class="chip ${V===k?'on':''}" data-invvue="${k}">${l} <b>(${cnt(k)})</b></button>`;
   const famSel=`<select id="invFamSel"><option value="">Toutes les familles</option>${F.map(f=>`<option value="${esc(invaCode(f.s))}" ${INVA.fam===invaCode(f.s)?'selected':''}>${esc(invaLib(f.s))}</option>`).join('')}</select>`;
   h+=`<div class="card"><div class="card-h"><h3>📦 Articles</h3><div style="display:flex;gap:6px;align-items:center">${famSel}<input id="invQ" placeholder="🔎 Réf. ou désignation" value="${esc(INVA.q)}" style="width:200px"></div></div><div class="card-b">
-    <div class="filters">${chip('ecarts','Écarts')}${chip('sugg','⚠ Gros écarts à recompter')}${chip('rec','⟳ En recomptage')}${chip('non','Pas encore comptés')}${chip('plus','Trouvés hors liste')}${chip('ab','Abîmés')}${chip('img','📤 À envoyer à Image')}${chip('jum','🔁 Même désignation')}${chip('tout','Tout')}</div>
+    <div class="filters">${chip('ecarts','Écarts')}${chip('sugg','⚠ Gros écarts à recompter')}${chip('rec','⟳ En recomptage')}${chip('non','Pas encore comptés')}${chip('plus','Trouvés hors liste')}${chip('ab','Abîmés')}${chip('img','📤 À envoyer à Image')}${chip('ct','🚢 En conteneur')}${chip('jum','🔁 Même désignation')}${chip('tout','Tout')}</div>
     ${V==='jum'?'<div class="muted" style="font-size:12px;margin:-4px 0 8px">Un même article enregistré sous deux codes dans Image : regarde l’écart cumulé des deux lignes. S’il est nul, il n’y a rien de perdu, seulement une répartition à corriger dans Image.</div>':''}
     ${V==='sugg'?`<div class="muted" style="font-size:12px;margin:-4px 0 8px">Écart de plus de ${fmtN(param('INV_SEUIL_RECOMPTE_EUR'),0)} € ou de plus de ${param('INV_SEUIL_RECOMPTE_PC')} % (et au moins 2 unités) : à faire recompter par une autre personne avant de saisir dans Image.</div>`:''}
     ${invaPeut()&&['ecarts','sugg','tout','ab','plus'].includes(V)?`<div style="display:flex;gap:8px;align-items:center;margin-bottom:8px"><button class="btn sm" id="invRecSel" ${INVA.sel.size?'':'disabled'}>⟳ Faire recompter la sélection (${INVA.sel.size})</button><span class="muted" style="font-size:12px">Le compte actuel est mis de côté ; l’article réapparaît « à recompter » sur le Portail Scan.</span></div>`:''}
     <div class="tblwrap"><table class="inv-t"><thead><tr>${invaPeut()?'<th><input type="checkbox" id="invSelAll"></th>':''}<th>Réf.</th><th>Désignation</th><th>Fam.</th><th class="r">Stock Image</th>${avecPre?'<th class="r">Précompté</th>':''}<th class="r">Compté</th><th class="r">Écart</th><th class="r">Écart €</th><th>État</th><th>Image</th><th>Détail des comptages</th></tr></thead><tbody>
     ${L.slice(0,INVA.lim).map(r=>{const e=INVA_ETATS[r.etat]||['?','#546e7a','#eef1f6'];
-      return `<tr>${invaPeut()?`<td>${r.etat==='rec'?'':`<input type="checkbox" data-invsel="${esc(r.k)}" ${INVA.sel.has(r.k)?'checked':''}>`}</td>`:''}<td class="mono">${esc(r.ref)}</td><td>${esc(r.des)}${r.horsStock&&r.vu?' <span class="inv-chip rec">hors stock Image</span>':''}${r.jum.length?`<div style="font-size:11.5px;color:#8a3200">🔁 même désignation : ${esc(r.jum.join(', '))}${V==='jum'?' · '+invaJumTxt(r,rows):''}</div>`:''}</td><td>${esc(r.fam||'')}</td>
+      return `<tr>${invaPeut()?`<td>${r.etat==='rec'?'':`<input type="checkbox" data-invsel="${esc(r.k)}" ${INVA.sel.has(r.k)?'checked':''}>`}</td>`:''}<td class="mono">${esc(r.ref)}</td><td>${esc(r.des)}${r.horsStock&&r.vu?' <span class="inv-chip rec">hors stock Image</span>':''}${invaConteneurs().has(r.k)?`<div style="font-size:11.5px;color:#b71c1c">🚢 en conteneur : ${esc(invaCtTxt(invaConteneurs().get(r.k)))}</div>`:''}${r.jum.length?`<div style="font-size:11.5px;color:#8a3200">🔁 même désignation : ${esc(r.jum.join(', '))}${V==='jum'?' · '+invaJumTxt(r,rows):''}</div>`:''}</td><td>${esc(r.fam||'')}</td>
       <td class="r">${invaQ(r.theo)}</td>${avecPre?`<td class="r" style="color:#2e7d32">${r.pre?invaQ(r.pre.q):''}</td>`:''}<td class="r"><b>${invaQ(r.compte)}</b>${r.ab?`<div style="font-size:11px;color:var(--red)">dont ${invaQ(r.ab)} abîmé</div>`:''}</td>
       <td class="r" style="color:${r.ecart<0?'var(--red)':r.ecart>0?'var(--green)':''};font-weight:700">${r.ecart==null?'—':(r.ecart>0?'+':'')+invaQ(r.ecart)}</td><td class="r">${r.val==null||!r.val?'—':fmtN(r.val,0)+' €'}</td>
       <td><span class="inv-e" style="color:${e[1]};background:${e[2]}">${e[0]}</span></td><td>${invaImgEtat(r)}</td><td style="font-size:12px">${esc(r.qui||'')}${r.obs?`<div class="muted">💬 ${esc(r.obs)}</div>`:''}${r.etat==='rec'?`<div class="muted">${esc(r.recTxt)}</div>`:''}</td></tr>`;}).join('')||`<tr><td colspan="12" class="muted" style="padding:14px">Rien dans ce filtre.</td></tr>`}
@@ -9596,6 +9598,22 @@ async function invaPatchSil(list,id,body){
   const r=await fetch(`${listUrl(list)}(${id})`,{method:'POST',headers:{...H_JSON(),'X-HTTP-Method':'MERGE','IF-MATCH':'*'},body:JSON.stringify(clean(list,body))});
   await _check(r,`Modification ${list}(${id})`);
 }
+// Articles présents dans un conteneur arrivé mais pas encore validé/clôturé : leur stock Image peut encore bouger
+// (entrée du conteneur dans Image) → familles à compter plus tard. Statuts surveillés : clé INV_STATUTS_CONTENEUR.
+function invaConteneurs(){
+  const st=paramStr('INV_STATUTS_CONTENEUR','Arrivé port,Reçu entrepôt,À valider Fabrice,Renvoyé à Patricia').split(',').map(x=>x.trim()).filter(Boolean);
+  const k=(DATA.arr||[]).length+'|'+(DATA.lig||[]).length+'|'+(DATA.lcmd||[]).length+'|'+st.join();
+  if(INVA._ctK===k)return INVA._ct;
+  const M=new Map();
+  if(DATA.cmd)(DATA.arr||[]).filter(a=>!estHisto(a)&&st.includes(statutAuto(a))).forEach(a=>{
+    const cont=String(a.Conteneur||a.Title||'').trim(),sta=statutAuto(a);
+    const nums=[...new Set(linesOf(a.ID).filter(l=>l.Type_Ligne!=='Frais').flatMap(l=>bccNums(l.N_Commande)))];
+    nums.forEach(n=>{const c=cmdByNum(n);if(!c)return;artsLignesBC(c).forEach(l=>{const r=invK(l.Ref_2||'');if(!r)return;
+      if(!M.has(r))M.set(r,[]);if(!M.get(r).some(x=>x.cont===cont))M.get(r).push({cont,sta,bc:n,q:n0(l.Quantite)});});});
+  });
+  INVA._ctK=k;INVA._ct=M;return M;
+}
+const invaCtTxt=L=>L.map(x=>`${x.cont} (${x.sta}, BC ${x.bc} : ${invaQ(x.q)})`).join(' · ');
 // État Image d'un article (tableau des articles)
 function invaImgEtat(r){
   if(r.compte==null||r.etat==='rec')return '';
@@ -9743,6 +9761,7 @@ function invaImprimer(vierge){
     if(t.closest('#invCompleter'))return invaCompleter();
     if(t.closest('#invXlsx'))return invaExcel();
     if(t.closest('#invImage'))return invaFichierImage();
+    const i1=t.closest('[data-invimg1]');if(i1){const id=+i1.dataset.invimg1;INVA.imgTouche=new Set(INVA.sess.map(x=>x.ID));INVA.selImg=new Set([id]);return invaFichierImage();}
     const lt=t.closest('[data-invlot]');if(lt)return invaTelechargerLot(lt.dataset.invlot);
     if(t.closest('#invPrint'))return invaImprimer(false);
     if(t.closest('#invVierge'))return invaImprimer(true);
