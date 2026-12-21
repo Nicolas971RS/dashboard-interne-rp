@@ -9204,7 +9204,7 @@ const INVA={camp:'',sess:[],lig:[],err:'',charge:false,load:false,vue:'ecarts',q
 const invK=r=>String(r??'').normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/\s+/g,'').toUpperCase();
 const invCle=t=>{const m=/^INV-(\d+)-(.+?)(?:~(.+))?$/.exec(String(t||'').trim());return m?{sid:+m[1],ref:m[2],nom:m[3]||''}:null;};
 const invRecompter=l=>/^RECOMPTER/i.test(String(l&&l.Observation||''));
-const invRemplace=l=>/^Remplacé par recomptage/i.test(String(l&&l.Observation||''));
+const invRemplace=l=>/^(Remplacé par recomptage|Annulé)/i.test(String(l&&l.Observation||''));   // « Annulé » = erreur d'article annulée depuis le Scan
 const invaPeut=()=>!lectureSeule();
 const invaPrix=a=>!a?0:a.prmp>0?a.prmp:a.purev>0?a.purev:(a.pu||0);
 const invaQ=v=>v==null?'—':fmtN(v,Math.abs(v-Math.round(v))<1e-9?0:2);
