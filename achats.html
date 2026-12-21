@@ -9281,7 +9281,7 @@ function invaConso(){
     const c=invCle(l.Title);if(!c)return;const s=sById.get(n0(l.Session_ScanId));if(!s)return;
     const r=get(c.ref,l.Reference_Article,l.Designation);
     if(!c.nom){if(!r.base){r.base=l;r.baseSess=s;}if(invRecompter(l)){r.rec=true;r.recTxt=l.Observation;}const pr=invaPre(l);if(pr)r.pre=pr;return;}
-    r.cpt.push({nom:c.nom,q:n0(l.Quantite_Scannee),ab:n0(l.Quantite_Abimee),obs:invRemplace(l)?'':String(l.Observation||''),remp:invRemplace(l),sess:s,l,mod:l.Modified});
+    r.cpt.push({nom:c.nom,q:n0(l.Quantite_Scannee),ab:n0(l.Quantite_Abimee),obs:invRemplace(l)?'':String(l.Observation||'').replace(/^⟨[^⟩]*⟩\s*/,''),hist:(/^⟨([^⟩]*)⟩/.exec(String(l.Observation||''))||[])[1]||'',remp:invRemplace(l),sess:s,l,mod:l.Modified});
   });
   // articles du stock Image sans fiche (apparus après la préparation)
   if(RAV.exp)RAV.exp.arts.filter(invaEligible).forEach(a=>{const k=invK(a.code);if(!R.has(k))get(k,a.code,a.lib);});
