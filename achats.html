@@ -9662,6 +9662,10 @@ async function invaFichierImage(){
     const parFam=S.map(s=>({s,...invaEnvoiFam(s,rows)})).filter(x=>x.n);
     const lignes=parFam.flatMap(x=>x.L).sort((a,b)=>a.ref.localeCompare(b.ref));
     if(!lignes.length){toast('Rien de nouveau à envoyer pour ces familles','wa');return;}
+    // Consigne Stratégie (Joel) : ne pas importer les articles à zéro → hors fichier d'import.
+    // Ceux qui ont encore du stock dans Image partent dans un fichier à part, à corriger à la main.
+    const lImp=lignes.filter(r=>n0(r.compte)!==0),zeros=lignes.filter(r=>n0(r.compte)===0),zMain=zeros.filter(r=>n0(r.a.stock)!==0);
+    if(!lImp.length&&!zMain.length){toast('Que des articles à zéro, déjà à zéro dans Image : rien à importer','wa');}
     const lot=Math.max(0,...INVA.sess.map(s=>(invaLot(s)||{lot:0}).lot))+1;
     const enCours=parFam.filter(x=>x.s.Statut!==INV_FAIT);
     const reste=x=>rows.filter(r=>invaFamDe(r)===x.s&&(r.etat==='noncompte'||r.etat==='rec')).length;
@@ -9669,21 +9673,30 @@ async function invaFichierImage(){
     let msg=`<b>Lot ${lot}</b> : ${lignes.length} ligne(s) (Référence + Quantité), ${parFam.length} famille(s) :<ul style="margin:6px 0 0 18px">${parFam.map(x=>`<li>${esc(invaLib(x.s))} : ${x.n} ligne(s)${x.lot?' <i>(renvoi : modifiées depuis le lot '+x.lot+')</i>':''}</li>`).join('')}</ul>`;
     if(enCours.length)msg+=`<br><b style="color:var(--red)">⚠️ Famille(s) pas terminée(s)</b> : ${enCours.map(x=>esc(invaLib(x.s))+' ('+reste(x)+' article(s) pas encore compté(s) ou en recomptage)').join(', ')}. Seuls les articles déjà comptés partent ; le reste partira dans un prochain lot.`;
     if(inconnus.length)msg+=`<br><br>${inconnus.length} article(s) sans code Image sont exclus : à créer dans Image puis à saisir à la main (filtre « Trouvés hors liste »).`;
+    if(zeros.length)msg+=`<br><br><b>${zeros.length} article(s) compté(s) à 0</b> ne sont pas dans le fichier d'import (consigne Stratégie).${zMain.length?` Dont <b style="color:var(--red)">${zMain.length} avec du stock dans Image</b> : un 2ᵉ fichier « à saisir à la main » est téléchargé pour Patricia.`:' Ils sont déjà à 0 dans Image : rien à faire.'}`;
     msg+=`<br><br>Après le téléchargement, ces lignes sont notées « envoyées » : elles ne repartiront que si leur quantité change.`;
     if(!await showConfirm('Fichier pour Image',msg,'📤 Télécharger le lot '+lot))return;
     await loadScript(XLSX_CDN);
     const q=v=>Math.round(v*1000)/1000;
-    const data=[['Référence','Quantité'],...lignes.map(r=>[String(r.a.code),q(r.compte)])];
+    const data=[['Référence','Quantité'],...lImp.map(r=>[String(r.a.code),q(r.compte)])];
     const ws=XLSX.utils.aoa_to_sheet(data);
     for(let i=2;i<=data.length;i++){const c=ws['A'+i];if(c){c.t='s';c.z='@';}}   // références en texte (zéros de tête)
     ws['!cols']=[{wch:18},{wch:12}];
     const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Inventaire');
     const codes=parFam.map(x=>invaCode(x.s)).join('-'),h0=new Date();
     const nom=`Image_${INVA.camp}_lot${lot}_${codes.length>40?parFam.length+'familles':codes}_${todayKey()}_${String(h0.getHours()).padStart(2,'0')}h${String(h0.getMinutes()).padStart(2,'0')}.xlsx`;
-    XLSX.writeFile(wb,nom);
+    if(lImp.length)XLSX.writeFile(wb,nom);
+    let wbZ=null,nomZ='';
+    if(zMain.length){
+      const dz=[['Référence','Désignation','Stock Image','Compté'],...zMain.map(r=>[String(r.a.code),r.a.lib||r.des||'',q(n0(r.a.stock)),0])];
+      const wz=XLSX.utils.aoa_to_sheet(dz);for(let i=2;i<=dz.length;i++){const c=wz['A'+i];if(c){c.t='s';c.z='@';}}
+      wz['!cols']=[{wch:18},{wch:45},{wch:12},{wch:10}];
+      wbZ=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wbZ,wz,'A mettre a zero');
+      nomZ=nom.replace(/\.xlsx$/,'_ZERO_a_saisir_main.xlsx');XLSX.writeFile(wbZ,nomZ);
+    }
     // copie dans « Dossier partage › Inventaire » (pour la retrouver plus tard)
     let archive=true;
-    try{busyOn('Archivage du lot…');const D=await invaDossier();await spFileAdd(D,nom,XLSX.write(wb,{type:'array',bookType:'xlsx'}));}
+    try{busyOn('Archivage du lot…');const D=await invaDossier();if(lImp.length)await spFileAdd(D,nom,XLSX.write(wb,{type:'array',bookType:'xlsx'}));if(wbZ)await spFileAdd(D,nomZ,XLSX.write(wbZ,{type:'array',bookType:'xlsx'}));}
     catch(e){archive=false;toast('⚠️ Lot téléchargé mais pas archivé dans SharePoint : '+e.message+'. Garde le fichier téléchargé.','wa');}
     finally{busyOff();}
     // Trace de l'envoi
