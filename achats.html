@@ -9419,6 +9419,7 @@ function invaVueSuivi(){
     if(V==='non')return r.etat==='noncompte'||r.etat==='sansfiche';
     if(V==='ab')return r.ab>0;
     if(V==='plus')return r.vu&&!r.base;
+    if(V==='creer')return r.vu&&!r.a&&r.compte>0;   // trouvé en rayon mais inconnu d'Image → Patricia le crée
     if(V==='ct')return invaConteneurs().has(r.k);
     if(V==='img')return r.compte!=null&&r.etat!=='rec'&&!!r.a&&!invaEnvoye(r);
     if(V==='jum')return r.jum.length>0&&(r.base||r.vu||Math.abs(r.theo)>0);
@@ -9429,7 +9430,7 @@ function invaVueSuivi(){
   const chip=(k,l)=>`<button class="chip ${V===k?'on':''}" data-invvue="${k}">${l} <b>(${cnt(k)})</b></button>`;
   const famSel=`<select id="invFamSel"><option value="">Toutes les familles</option>${F.map(f=>`<option value="${esc(invaCode(f.s))}" ${INVA.fam===invaCode(f.s)?'selected':''}>${esc(invaLib(f.s))}</option>`).join('')}</select>`;
   h+=`<div class="card"><div class="card-h"><h3>📦 Articles</h3><div style="display:flex;gap:6px;align-items:center">${famSel}<input id="invQ" placeholder="🔎 Réf. ou désignation" value="${esc(INVA.q)}" style="width:200px"></div></div><div class="card-b">
-    <div class="filters">${chip('ecarts','Écarts')}${chip('sugg','⚠ Gros écarts à recompter')}${chip('rec','⟳ En recomptage')}${chip('non','Pas encore comptés')}${chip('plus','Trouvés hors liste')}${chip('ab','Abîmés')}${chip('img','📤 À envoyer à Image')}${chip('ct','🚢 En conteneur')}${chip('jum','🔁 Même désignation')}${chip('tout','Tout')}</div>
+    <div class="filters">${chip('ecarts','Écarts')}${chip('sugg','⚠ Gros écarts à recompter')}${chip('rec','⟳ En recomptage')}${chip('non','Pas encore comptés')}${chip('plus','Trouvés hors liste')}${chip('creer','🆕 À créer dans Image')}${chip('ab','Abîmés')}${chip('img','📤 À envoyer à Image')}${chip('ct','🚢 En conteneur')}${chip('jum','🔁 Même désignation')}${chip('tout','Tout')}</div>
     ${V==='jum'?'<div class="muted" style="font-size:12px;margin:-4px 0 8px">Un même article enregistré sous deux codes dans Image : regarde l’écart cumulé des deux lignes. S’il est nul, il n’y a rien de perdu, seulement une répartition à corriger dans Image.</div>':''}
     ${V==='sugg'?`<div class="muted" style="font-size:12px;margin:-4px 0 8px">Écart de plus de ${fmtN(param('INV_SEUIL_RECOMPTE_EUR'),0)} € ou de plus de ${param('INV_SEUIL_RECOMPTE_PC')} % (et au moins 2 unités) : à faire recompter par une autre personne avant de saisir dans Image.</div>`:''}
     ${invaPeut()&&['ecarts','sugg','tout','ab','plus'].includes(V)?`<div style="display:flex;gap:8px;align-items:center;margin-bottom:8px"><button class="btn sm" id="invRecSel" ${INVA.sel.size?'':'disabled'}>⟳ Faire recompter la sélection (${INVA.sel.size})</button><span class="muted" style="font-size:12px">Le compte actuel est mis de côté ; l’article réapparaît « à recompter » sur le Portail Scan.</span></div>`:''}
@@ -9570,6 +9571,9 @@ async function invaExcel(){
     add('Écarts',ecarts,[16,44,8,34,12,10,10,10,12,16,40,40],{'Code article':'(aucun écart)'});
     add('Détail comptages',detail,[30,16,44,12,10,10,40,18],{'Famille (fiche)':'(aucun comptage)'});
     add('Pas encore comptés',non,[16,44,8,12,20],{'Code article':'(tout est compté)'});
+    const creer=rows.filter(r=>r.vu&&!r.a&&r.compte>0).sort(tri).map(r=>({'Désignation notée':r.des,'Réf. notée':/^SANSREF-/i.test(r.ref)?'(aucune)':r.ref,'Trouvé dans':r.cpt.map(x=>invaCode(x.sess)).filter((v,i,a)=>a.indexOf(v)===i).join(', '),
+      'Quantité':nb(r.compte),'Compté par':r.cpt.map(x=>invaAff(x.nom)).filter((v,i,a)=>a.indexOf(v)===i).join(', '),'Remarques':r.cpt.map(x=>x.obs).filter(Boolean).join(' · '),'Code créé dans Image':''}));
+    add('À créer dans Image',creer,[40,16,14,10,24,40,20],{'Désignation notée':'(aucun article inconnu)'});
     add('Abîmés',ab,[16,44,8,10,10,10,14,40],{'Code article':'(aucun abîmé)'});
     const jg=[],vus=new Set();rows.filter(r=>r.jum.length&&(r.base||r.vu||Math.abs(r.theo)>0)).forEach(r=>{if(vus.has(r.k))return;const G=rows.filter(x=>x===r||r.jum.some(c=>invK(c)===x.k));G.forEach(x=>vus.add(x.k));
       G.forEach(x=>jg.push({'Groupe':r.des,'Code article':x.ref,'Famille':x.fam,'Stock Image':nb(x.theo),'Compté':nb(x.compte),'Écart':nb(x.ecart),'Remarques':x.obs}));
