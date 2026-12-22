@@ -681,6 +681,7 @@ input.sv-in.mod{border-color:#16a34a;background:#f0fdf4}
 .inv-t tr.off td{opacity:.45}.inv-t input:not([type=checkbox]){border:1px solid #b9c6d6;border-radius:5px;padding:5px 6px}
 .inv-chip{display:inline-block;font-size:11.5px;font-weight:700;border-radius:20px;padding:2px 9px;white-space:nowrap}
 .inv-chip.ok{background:var(--green-light);color:var(--green)}.inv-chip.cours{background:#fff8e1;color:#8a5a00}.inv-chip.libre{background:#e8f2fd;color:var(--navy)}.inv-chip.rec{background:var(--amber-light);color:var(--amber)}
+.inv-cpt{color:inherit;text-decoration:none;border-bottom:1px dashed #94a3b8;white-space:nowrap}.inv-cpt:hover{color:var(--navy,#0f2a4a);border-bottom-color:currentColor}
 .inv-e{display:inline-block;font-size:11.5px;font-weight:700;border-radius:6px;padding:2px 7px;white-space:nowrap}
 .inv-prog{height:7px;background:#e2e8f0;border-radius:6px;overflow:hidden;margin-bottom:2px}.inv-prog span{display:block;height:100%;background:var(--navy)}
 .inv-warn{background:var(--amber-light);color:#8a3200;border:1px solid #f3c58f;border-radius:8px;padding:8px 12px;font-size:13px;margin-bottom:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
@@ -9439,7 +9440,7 @@ function invaVueSuivi(){
       return `<tr>${invaPeut()?`<td>${r.etat==='rec'?'':`<input type="checkbox" data-invsel="${esc(r.k)}" ${INVA.sel.has(r.k)?'checked':''}>`}</td>`:''}<td class="mono">${esc(r.ref)}</td><td>${esc(r.des)}${r.horsStock&&r.vu?' <span class="inv-chip rec">hors stock Image</span>':''}${invaConteneurs().has(r.k)?`<div style="font-size:11.5px;color:#b71c1c">🚢 en conteneur : ${esc(invaCtTxt(invaConteneurs().get(r.k)))}</div>`:''}${r.jum.length?`<div style="font-size:11.5px;color:#8a3200">🔁 même désignation : ${esc(r.jum.join(', '))}${V==='jum'?' · '+invaJumTxt(r,rows):''}</div>`:''}</td><td>${esc(r.fam||'')}</td>
       <td class="r">${invaQ(r.theo)}</td>${avecPre?`<td class="r" style="color:#2e7d32">${r.pre?invaQ(r.pre.q):''}</td>`:''}<td class="r"><b>${invaQ(r.compte)}</b>${r.ab?`<div style="font-size:11px;color:var(--red)" title="Vu en tout : ${invaQ(r.brut)}">+ ${invaQ(r.ab)} abîmé (hors stock)</div>`:''}</td>
       <td class="r" style="color:${r.ecart<0?'var(--red)':r.ecart>0?'var(--green)':''};font-weight:700">${r.ecart==null?'—':(r.ecart>0?'+':'')+invaQ(r.ecart)}</td><td class="r">${r.val==null||!r.val?'—':fmtN(r.val,0)+' €'}</td>
-      <td><span class="inv-e" style="color:${e[1]};background:${e[2]}">${e[0]}</span></td><td>${invaImgEtat(r)}</td><td style="font-size:12px">${esc(r.qui||'')}${r.obs?`<div class="muted">💬 ${esc(r.obs)}</div>`:''}${r.etat==='rec'?`<div class="muted">${esc(r.recTxt)}</div>`:''}</td></tr>`;}).join('')||`<tr><td colspan="12" class="muted" style="padding:14px">Rien dans ce filtre.</td></tr>`}
+      <td><span class="inv-e" style="color:${e[1]};background:${e[2]}">${e[0]}</span></td><td>${invaImgEtat(r)}</td><td style="font-size:12px">${invaPeut()&&r.etat!=='rec'?r.cpt.filter(x=>!x.remp).map(x=>`<a href="#" class="inv-cpt" data-invcpt="${x.l.ID}" title="Corriger ou annuler ce comptage">${esc(invaAff(x.nom))} ${invaQ(x.q)}${x.sess!==r.baseSess&&r.baseSess?' ('+esc(invaCode(x.sess))+')':''} ✏️</a>`).join(' · '):esc(r.qui||'')}${r.obs?`<div class="muted">💬 ${esc(r.obs)}</div>`:''}${r.etat==='rec'?`<div class="muted">${esc(r.recTxt)}</div>`:''}</td></tr>`;}).join('')||`<tr><td colspan="12" class="muted" style="padding:14px">Rien dans ce filtre.</td></tr>`}
     </tbody></table></div>${L.length>INVA.lim?`<div style="margin-top:8px"><button class="btn sm" id="invPlus">Afficher plus (${L.length-INVA.lim} restants)</button></div>`:''}</div></div>`;
   return h;
 }
@@ -9534,6 +9535,26 @@ async function invaRecompter(keys){
     toast(`✓ ${rows.length} article(s) à recompter`,'ok');INVA.sel.clear();
   }catch(e){toast('🔴 '+e.message,'ko');}
   finally{busyOff();await invaCharger();}
+}
+// Correction d'un comptage depuis le bureau (erreur de référence, faute de frappe) — la ligne garde la trace
+async function invaCorrigerCpt(id){
+  let r=null,x=null;invaConso().some(R=>{const y=R.cpt.find(c=>c.l.ID===id);if(y){r=R;x=y;}return !!y;});if(!x)return;
+  const qui=(sessionStorage.getItem('user_name')||'').split(' ')[0]||'le bureau',quand=new Date().toLocaleString('fr-FR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+  const ok=showConfirm('Corriger un comptage',`<b>${esc(r.des||r.ref)}</b> · ${esc(r.ref)}<br>Compté par <b>${esc(invaAff(x.nom))}</b> dans ${esc(invaLib(x.sess))} : <b>${invaQ(x.q)}</b>${x.ab?` (dont ${invaQ(x.ab)} abîmé)`:''}${x.hist?` = ${esc(x.hist)}`:''}
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px"><label>Nouvelle quantité<input id="invCq" style="display:block;width:100%;box-sizing:border-box;padding:8px;font-size:16px;border:1px solid #cbd5e1;border-radius:8px;margin-top:4px" type="number" min="0" step="any" value="${x.q}"></label><label>Dont abîmés<input id="invCab" style="display:block;width:100%;box-sizing:border-box;padding:8px;font-size:16px;border:1px solid #cbd5e1;border-radius:8px;margin-top:4px" type="number" min="0" step="any" value="${x.ab||0}"></label></div>
+    <label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="invCan"> <b style="color:var(--red)">🗑 Annuler ce comptage</b> (erreur de référence : l'article redevient « pas compté » pour cette équipe)</label>
+    <div class="muted" style="margin-top:8px">Si l'équipe a encore cet article ouvert sur son téléphone, qu'elle ferme et rouvre la famille avant d'y toucher.</div>`,'Enregistrer');
+  // valeurs lues pendant la saisie (le contenu de la boîte peut être vidé à la fermeture)
+  const V={q:x.q,ab:x.ab||0,an:false},rd=()=>{const a=$('invCq'),b=$('invCab'),c=$('invCan');const num=v=>Math.max(0,parseFloat(String(v).replace(',','.'))||0);if(a)V.q=num(a.value);if(b)V.ab=num(b.value);if(c)V.an=c.checked;};
+  ['invCq','invCab','invCan'].forEach(i=>{const el=$(i);if(el){el.addEventListener('input',rd);el.addEventListener('change',rd);}});
+  if(!await ok)return;
+  const an=V.an,q=V.q,ab=Math.min(q,V.ab);
+  const avant=invaQ(x.q)+(x.ab?', dont '+invaQ(x.ab)+' abîmé':'');
+  const body=an?{Quantite_Scannee:0,Quantite_Abimee:0,Observation:_trunc(`Annulé par ${qui} (bureau) le ${quand} (avant : ${avant}${x.obs?' — '+x.obs:''})`)}
+               :{Quantite_Scannee:q,Quantite_Abimee:ab,Observation:_trunc(`Corrigé par ${qui} (bureau) le ${quand} (avant : ${avant})${x.obs?' — '+x.obs:''}`)};
+  if(!an&&q===x.q&&ab===(x.ab||0)){toast('Rien de changé','wa');return;}
+  try{await spPatch('Lignes_Scan',x.l.ID,body,x.l);toast(an?'✓ Comptage annulé':'✓ Comptage corrigé','ok');}catch(e){toast('🔴 '+e.message,'ko');}
+  await invaCharger();
 }
 async function invaRouvrir(id){
   const s=INVA.sess.find(x=>x.ID===id);if(!s)return;
@@ -9780,6 +9801,7 @@ function invaImprimer(vierge){
     if(t.closest('#invCompleter'))return invaCompleter();
     if(t.closest('#invXlsx'))return invaExcel();
     if(t.closest('#invImage'))return invaFichierImage();
+    const cp=t.closest('[data-invcpt]');if(cp){e.preventDefault();return invaCorrigerCpt(+cp.dataset.invcpt);}
     const i1=t.closest('[data-invimg1]');if(i1){const id=+i1.dataset.invimg1;INVA.imgTouche=new Set(INVA.sess.map(x=>x.ID));INVA.selImg=new Set([id]);return invaFichierImage();}
     const lt=t.closest('[data-invlot]');if(lt)return invaTelechargerLot(lt.dataset.invlot);
     if(t.closest('#invPrint'))return invaImprimer(false);
