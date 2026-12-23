@@ -9206,7 +9206,9 @@ const invK=r=>String(r??'').normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/\s+
 const invCle=t=>{const m=/^INV-(\d+)-(.+?)(?:~(.+))?$/.exec(String(t||'').trim());return m?{sid:+m[1],ref:m[2],nom:m[3]||''}:null;};
 const invRecompter=l=>/^RECOMPTER/i.test(String(l&&l.Observation||''));
 const invRemplace=l=>/^(Remplacé par recomptage|Annulé)/i.test(String(l&&l.Observation||''));   // « Annulé » = erreur d'article annulée depuis le Scan
-const invaPeut=()=>!lectureSeule();
+// Inventaire : la direction (valideurs, ex. Fabrice) peut aussi agir — recomptage, correction, fichiers Image.
+// Créer / supprimer une campagne reste réservé à Nicolas et Patricia.
+const invaPeut=()=>!lectureSeule()||(()=>{const e=userEmail();return !!e&&valideurs().includes(e);})();
 const invaPrix=a=>!a?0:a.prmp>0?a.prmp:a.purev>0?a.purev:(a.pu||0);
 const invaQ=v=>v==null?'—':fmtN(v,Math.abs(v-Math.round(v))<1e-9?0:2);
 const invaLib=s=>String(s&&(s.Fournisseur||s.Numero_BL||s.Title)||'?');
@@ -9397,7 +9399,7 @@ function invaVueSuivi(){
   // Familles
   h+=`<div class="card"><div class="card-h"><h3>📁 Familles — ${esc(INVA.camp)}</h3><div style="display:flex;gap:6px;flex-wrap:wrap">
     ${invaPeut()?`<button class="btn sm primary" id="invImage" title="Fichier à 2 colonnes (Référence, Quantité) des familles cochées, à envoyer à Stratégie par ticket">📤 Fichier pour Image (${INVA.selImg?INVA.selImg.size:0})</button>`:''}<button class="btn sm" id="invXlsx">📥 Export Excel</button><button class="btn sm" id="invPrint">🖨 Imprimer le résultat</button><button class="btn sm" id="invReste" title="Liste à imprimer des articles pas encore comptés (et à recompter), par famille">📋 Reste à compter</button><button class="btn sm" id="invVierge" title="Feuilles papier par famille, en secours si un appareil tombe en panne">🖨 Feuilles vierges</button>
-    ${invaPeut()?'<button class="btn sm" id="invNouv">🆕 Nouvelle campagne</button><button class="btn sm danger" id="invSuppr">🗑 Supprimer la campagne</button>':''}</div></div>
+    ${!lectureSeule()?'<button class="btn sm" id="invNouv">🆕 Nouvelle campagne</button><button class="btn sm danger" id="invSuppr">🗑 Supprimer la campagne</button>':''}</div></div>
     <div class="card-b" style="padding:0"><div class="tblwrap"><table class="inv-t"><thead><tr>${invaPeut()?'<th title="Familles à mettre dans le prochain fichier pour Image">📤</th>':''}<th>Famille</th><th>État</th><th>Compteurs</th><th style="width:180px">Avancement</th><th class="r">Écarts</th><th class="r">Écart €</th><th>Envoi Image</th><th></th></tr></thead><tbody>
     ${F.map(f=>{const st=f.s.Statut,pct=f.total?Math.round(f.faits/f.total*100):0;
       const chip=st===INV_FAIT?`<span class="inv-chip ok">✓ terminée${f.s.Repris_Par||f.s.Magasinier?' · '+esc(f.s.Repris_Par||f.s.Magasinier):''}</span>`:(st==='En cours de scan'||f.noms.length)?'<span class="inv-chip cours">🔄 en cours</span>':'<span class="inv-chip libre">libre</span>';
@@ -9563,6 +9565,7 @@ async function invaRouvrir(id){
   await invaCharger();
 }
 async function invaSupprimer(){
+  if(lectureSeule()){toast('Réservé à Nicolas et Patricia','wa');return;}
   const camp=INVA.camp;if(!camp)return;
   const nC=INVA.lig.filter(l=>{const c=invCle(l.Title);return c&&c.nom;}).length;
   if(!await showConfirm('Supprimer la campagne',`Supprime <b>${esc(camp)}</b> : ${INVA.sess.length} fiches, ${INVA.lig.length} lignes${nC?`, dont <b style="color:var(--red)">${nC} comptage(s)</b>`:''}.<br><br>Action définitive. À utiliser pour effacer une campagne d’essai.`,'🗑 Supprimer','danger'))return;
