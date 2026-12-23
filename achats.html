@@ -9396,7 +9396,7 @@ function invaVueSuivi(){
   if(nSans)h+=`<div class="inv-warn">⚠️ ${nSans} article(s) ont du stock dans Image mais ne sont dans aucune fiche (stock apparu après la préparation). ${invaPeut()?'<button class="btn sm" id="invCompleter">➕ Les ajouter aux fiches</button>':''}</div>`;
   // Familles
   h+=`<div class="card"><div class="card-h"><h3>📁 Familles — ${esc(INVA.camp)}</h3><div style="display:flex;gap:6px;flex-wrap:wrap">
-    ${invaPeut()?`<button class="btn sm primary" id="invImage" title="Fichier à 2 colonnes (Référence, Quantité) des familles cochées, à envoyer à Stratégie par ticket">📤 Fichier pour Image (${INVA.selImg?INVA.selImg.size:0})</button>`:''}<button class="btn sm" id="invXlsx">📥 Export Excel</button><button class="btn sm" id="invPrint">🖨 Imprimer le résultat</button><button class="btn sm" id="invVierge" title="Feuilles papier par famille, en secours si un appareil tombe en panne">🖨 Feuilles vierges</button>
+    ${invaPeut()?`<button class="btn sm primary" id="invImage" title="Fichier à 2 colonnes (Référence, Quantité) des familles cochées, à envoyer à Stratégie par ticket">📤 Fichier pour Image (${INVA.selImg?INVA.selImg.size:0})</button>`:''}<button class="btn sm" id="invXlsx">📥 Export Excel</button><button class="btn sm" id="invPrint">🖨 Imprimer le résultat</button><button class="btn sm" id="invReste" title="Liste à imprimer des articles pas encore comptés (et à recompter), par famille">📋 Reste à compter</button><button class="btn sm" id="invVierge" title="Feuilles papier par famille, en secours si un appareil tombe en panne">🖨 Feuilles vierges</button>
     ${invaPeut()?'<button class="btn sm" id="invNouv">🆕 Nouvelle campagne</button><button class="btn sm danger" id="invSuppr">🗑 Supprimer la campagne</button>':''}</div></div>
     <div class="card-b" style="padding:0"><div class="tblwrap"><table class="inv-t"><thead><tr>${invaPeut()?'<th title="Familles à mettre dans le prochain fichier pour Image">📤</th>':''}<th>Famille</th><th>État</th><th>Compteurs</th><th style="width:180px">Avancement</th><th class="r">Écarts</th><th class="r">Écart €</th><th>Envoi Image</th><th></th></tr></thead><tbody>
     ${F.map(f=>{const st=f.s.Statut,pct=f.total?Math.round(f.faits/f.total*100):0;
@@ -9745,8 +9745,10 @@ function invaImprimer(vierge){
   const rows=invaConso(),famLib=new Map(INVA.sess.map(s=>[invaCode(s),invaLib(s)])),famSess=new Map(INVA.sess.map(s=>[invaCode(s),s]));
   const avecTheo=!vierge&&confirm('Imprimer aussi le stock Image et l’écart ?\n\nOK = avec stock et écart (contrôle)\nAnnuler = quantités comptées seulement (pour la saisie dans Image)');
   const G=new Map();
-  rows.filter(r=>vierge?r.base:(r.compte!=null||r.etat==='rec'||r.etat==='noncompte')).forEach(r=>{const f=r.baseSess?invaCode(r.baseSess):(r.fam||'?');if(!G.has(f))G.set(f,[]);G.get(f).push(r);});
+  const reste=vierge==='reste';
+  rows.filter(r=>reste?(r.base&&(r.etat==='noncompte'||r.etat==='rec')):vierge?r.base:(r.compte!=null||r.etat==='rec'||r.etat==='noncompte')).forEach(r=>{const f=r.baseSess?invaCode(r.baseSess):(r.fam||'?');if(!G.has(f))G.set(f,[]);G.get(f).push(r);});
   const fams=[...G.keys()].sort();
+  if(reste&&!fams.length){toast('✓ Tout est compté : rien à imprimer','ok');return;}
   const td='style="border:1px solid #999;padding:3px 6px"',cb=`<td ${td} class="cb">☐</td>`;
   const qui=r=>[...new Set(r.cpt.filter(x=>!x.remp).map(x=>invaAff(x.nom)))].join(', ');
   const etatFam=s=>!s?'—':s.Statut===INV_FAIT?'Terminée':(s.Statut==='En cours de scan'?'En cours':'Pas commencée');
@@ -9783,7 +9785,7 @@ function invaImprimer(vierge){
     table.visa{margin:0 0 8px}table.visa td{border:1.5px solid #333;padding:8px 6px;width:50%;font-size:11px}
     .pied{margin:6px 0 0;font-size:11px}
     section{page-break-after:always}section:last-child{page-break-after:auto}thead{display:table-header-group}tr{page-break-inside:avoid}
-    @page{size:A4;margin:10mm}</style></head><body><h1>Réseaux Plus — Inventaire ${esc(INVA.camp)} ${vierge?'— feuilles de comptage (secours)':'— résultat à saisir dans Image'}</h1>
+    @page{size:A4;margin:10mm}</style></head><body><h1>Réseaux Plus — Inventaire ${esc(INVA.camp)} ${reste?'— reste à compter ('+[...G.values()].reduce((t,L)=>t+L.length,0)+' article(s) au '+new Date().toLocaleString('fr-FR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+')':vierge?'— feuilles de comptage (secours)':'— résultat à saisir dans Image'}</h1>
     <p style="margin:0 0 10px;color:#555">Édité le ${new Date().toLocaleString('fr-FR')}${RAV.exp&&!vierge?' · stock Image : export du '+fmtD(RAV.exp.date):''}</p>${garde}${page||'<p>Rien à imprimer.</p>'}
     <script>setTimeout(()=>print(),300)<\/script></body></html>`);
   w.document.close();
@@ -9806,6 +9808,7 @@ function invaImprimer(vierge){
     const lt=t.closest('[data-invlot]');if(lt)return invaTelechargerLot(lt.dataset.invlot);
     if(t.closest('#invPrint'))return invaImprimer(false);
     if(t.closest('#invVierge'))return invaImprimer(true);
+    if(t.closest('#invReste'))return invaImprimer('reste');
     if(t.closest('#invRecSel'))return invaRecompter(new Set(INVA.sel));
     if(t.closest('#invPlus')){INVA.lim+=300;renderInventaire();return;}
     const v=t.closest('[data-invvue]');if(v){INVA.vue=v.dataset.invvue;INVA.lim=300;renderInventaire();return;}
