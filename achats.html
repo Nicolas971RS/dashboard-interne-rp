@@ -9761,6 +9761,9 @@ function invaImprimer(vierge){
   rows.filter(r=>reste?(r.base&&(r.etat==='noncompte'||r.etat==='rec')):vierge?r.base:(r.compte!=null||r.etat==='rec'||r.etat==='noncompte')).forEach(r=>{const f=r.baseSess?invaCode(r.baseSess):(r.fam||'?');if(!G.has(f))G.set(f,[]);G.get(f).push(r);});
   const fams=[...G.keys()].sort();
   if(reste&&!fams.length){toast('✓ Tout est compté : rien à imprimer','ok');return;}
+  // Contrôle de l'import : mêmes lignes que le fichier pour Image (compté > 0, connu d'Image, pas en recomptage)
+  const imp=L=>{const X=L.filter(r=>r.compte!=null&&r.etat!=='rec'&&r.a&&n0(r.compte)!==0);return{n:X.length,q:X.reduce((t,r)=>t+n0(r.compte),0)};};
+  const impTot=imp(fams.flatMap(f=>G.get(f)));
   const td='style="border:1px solid #999;padding:3px 6px"',cb=`<td ${td} class="cb">☐</td>`;
   const qui=r=>[...new Set(r.cpt.filter(x=>!x.remp).map(x=>invaAff(x.nom)))].join(', ');
   const etatFam=s=>!s?'—':s.Statut===INV_FAIT?'Terminée':(s.Statut==='En cours de scan'?'En cours':'Pas commencée');
@@ -9778,16 +9781,17 @@ function invaImprimer(vierge){
     ${L.map(r=>`<tr>${vierge?'':cb}<td ${td} class="m">${esc(r.ref)}</td><td ${td}>${esc(r.des)}</td>${vierge?`<td ${td}></td><td ${td}></td><td ${td}></td>`
       :`${avecTheo?`<td ${td} class="r">${invaQ(r.theo)}</td>`:''}<td ${td} class="r q"><b>${r.etat==='rec'?'⟳':r.compte==null?'':invaQ(r.compte)}</b></td>${avecTheo?`<td ${td} class="r">${r.ecart==null?'':(r.ecart>0?'+':'')+invaQ(r.ecart)}</td>`:''}<td ${td} class="qui">${esc(qui(r))}</td><td ${td}>${r.etat==='rec'?'<b>en recomptage — ne pas saisir</b>':r.etat==='noncompte'?'<b>pas encore compté — ne pas saisir</b>':r.etat==='nontrouve'?'pas trouvé (0)':''}${r.ab?' + '+invaQ(r.ab)+' abîmé (hors stock)':''} ${esc(r.obs||'')}${r.jum&&r.jum.length?` <i>(même désignation : ${esc(r.jum.join(', '))})</i>`:''}</td>${cb}`}</tr>`).join('')}
     ${vierge?Array.from({length:6},()=>`<tr><td ${td} style="height:22px"></td><td ${td}></td><td ${td}></td><td ${td}></td><td ${td}></td></tr>`).join(''):''}
-    </tbody></table>${vierge?'':`<p class="pied">Lignes à saisir : <b>${L.filter(r=>r.compte!=null&&r.etat!=='rec').length}</b> &nbsp;·&nbsp; Lignes saisies : ______ &nbsp;·&nbsp; Lignes contrôlées : ______</p>`}</section>`;}).join('');
+    </tbody></table>${vierge?'':`<p class="pied">Lignes à saisir : <b>${L.filter(r=>r.compte!=null&&r.etat!=='rec').length}</b> &nbsp;·&nbsp; Fichier d'import : <b>${imp(L).n}</b> ligne(s), total quantité <b>${invaQ(imp(L).q)}</b> &nbsp;·&nbsp; Lignes saisies : ______ &nbsp;·&nbsp; Lignes contrôlées : ______</p>`}</section>`;}).join('');
   // Page de garde : suivi de la saisie famille par famille
   const garde=vierge?'':`<section><h2>Suivi de la saisie dans Image</h2>
     <table class="info"><tr><td><b>Campagne</b> : ${esc(INVA.camp)}</td><td><b>Stock Image</b> : ${RAV.exp?'export du '+fmtD(RAV.exp.date):'—'}</td></tr>
     <tr><td><b>Familles</b> : ${fams.length} · ${fams.filter(f=>(famSess.get(f)||{}).Statut===INV_FAIT).length} terminée(s)</td><td><b>Lignes à saisir</b> : ${rows.filter(r=>r.compte!=null&&r.etat!=='rec').length}</td></tr></table>
-    <table><thead><tr><th ${td}>Famille</th><th ${td}>État</th><th ${td}>Compté par</th><th ${td} class="r">Lignes</th><th ${td}>Saisi par</th><th ${td}>Le</th><th ${td}>Contrôlé par</th><th ${td}>Le</th><th ${td} class="cb">OK</th></tr></thead><tbody>
+    <table><thead><tr><th ${td}>Famille</th><th ${td}>État</th><th ${td}>Compté par</th><th ${td} class="r">Lignes</th><th ${td} class="r" title="Lignes du fichier d'import (quantité > 0)">Lignes import</th><th ${td} class="r" title="Somme des quantités du fichier d'import">Total qté</th><th ${td}>Saisi par</th><th ${td}>Le</th><th ${td}>Contrôlé par</th><th ${td}>Le</th><th ${td} class="cb">OK</th></tr></thead><tbody>
     ${fams.map(f=>{const L=G.get(f),eq=[...new Set(L.flatMap(r=>r.cpt.filter(x=>!x.remp).map(x=>invaAff(x.nom))))];
-      return `<tr><td ${td}><b>${esc(famLib.get(f)||f)}</b></td><td ${td}>${etatFam(famSess.get(f))}</td><td ${td} class="qui">${esc(eq.join(' · '))}</td><td ${td} class="r">${L.filter(r=>r.compte!=null&&r.etat!=='rec').length}</td><td ${td} style="width:90px"></td><td ${td} style="width:50px"></td><td ${td} style="width:90px"></td><td ${td} style="width:50px"></td>${cb}</tr>`;}).join('')}
+      return `<tr><td ${td}><b>${esc(famLib.get(f)||f)}</b></td><td ${td}>${etatFam(famSess.get(f))}</td><td ${td} class="qui">${esc(eq.join(' · '))}</td><td ${td} class="r">${L.filter(r=>r.compte!=null&&r.etat!=='rec').length}</td><td ${td} class="r">${imp(L).n}</td><td ${td} class="r"><b>${invaQ(imp(L).q)}</b></td><td ${td} style="width:90px"></td><td ${td} style="width:50px"></td><td ${td} style="width:90px"></td><td ${td} style="width:50px"></td>${cb}</tr>`;}).join('')}
+    <tr style="background:#f3f4f6"><td ${td} colspan="4"><b>TOTAL</b></td><td ${td} class="r"><b>${impTot.n}</b></td><td ${td} class="r"><b>${invaQ(impTot.q)}</b></td><td ${td} colspan="5"></td></tr>
     </tbody></table>
-    <p class="pied">« Saisi » : cocher quand la quantité est tapée dans Image. « Contrôlé » : cocher après relecture par une deuxième personne (quantité Image = quantité comptée).<br>Ne pas saisir les lignes « en recomptage » ou « pas encore compté ».</p></section>`;
+    <p class="pied"><b>Contrôle du téléchargement</b> : pour chaque famille, le fichier importé doit avoir le même nombre de lignes (« Lignes import ») et la même somme de la colonne Quantité (« Total qté »). Les articles à 0, hors Image ou en recomptage n'y sont pas.<br>« Saisi » : cocher quand la quantité est tapée dans Image. « Contrôlé » : cocher après relecture par une deuxième personne (quantité Image = quantité comptée).<br>Ne pas saisir les lignes « en recomptage » ou « pas encore compté ».</p></section>`;
   const w=window.open('','_blank');if(!w){toast('Autorise les fenêtres pop-up pour imprimer','wa');return;}
   w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Inventaire ${esc(INVA.camp)}</title><style>
     body{font-family:Arial,sans-serif;font-size:11px;margin:12mm}h1{font-size:16px;margin:0 0 4px}h2{font-size:14px;margin:0 0 6px}h2 small{font-weight:400;color:#555;font-size:11px}
